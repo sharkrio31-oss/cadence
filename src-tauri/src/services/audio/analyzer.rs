@@ -175,6 +175,7 @@ impl AudioAnalyzer {
             is_synthetic,
             active: true,
             error: None,
+            process_us: 0,
         }
     }
 }

@@ -12,7 +12,6 @@ import { SettingRow, SliderField, Toggle } from '@/components/ui';
 export const WallpaperPage: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
   const playback = useAppStore((s) => s.playback);
-  const audio = useAppStore((s) => s.audio);
   const monitors = useAppStore((s) => s.monitors);
   const favorites = useAppStore((s) => s.wallpaperFavorites);
   const customWallpapers = useAppStore((s) => s.customWallpapers);
@@ -23,6 +22,7 @@ export const WallpaperPage: React.FC = () => {
 
   const [category, setCategory] = useState<string>('All');
   const [search, setSearch] = useState('');
+  const [hoveredSceneId, setHoveredSceneId] = useState<string | null>(null);
 
   const wp = settings.wallpaper;
   const activeCfg: WallpaperSceneConfig = wp.perScene[wp.activeId] ?? DEFAULT_SCENE_CONFIG;
@@ -140,10 +140,13 @@ export const WallpaperPage: React.FC = () => {
         {filteredScenes.map((scene) => {
           const active = wp.activeId === scene.id;
           const fav = favorites.includes(scene.id);
+          const isHovered = hoveredSceneId === scene.id;
           return (
             <div
               key={scene.id}
               className="card"
+              onMouseEnter={() => setHoveredSceneId(scene.id)}
+              onMouseLeave={() => setHoveredSceneId(null)}
               style={{
                 padding: 0,
                 overflow: 'hidden',
@@ -154,11 +157,13 @@ export const WallpaperPage: React.FC = () => {
                 <WallpaperCanvas
                   sceneId={scene.id}
                   config={wp.perScene[scene.id] ?? DEFAULT_SCENE_CONFIG}
-                  audio={audio}
                   albumPalette={playback.track?.palette}
                   isPlaying={playback.track?.status === 'playing'}
-                  fpsLimit={active ? 24 : 12}
+                  fpsLimit={isHovered ? 30 : 20}
+                  adaptiveQuality={wp.adaptiveQuality}
+                  staticSnapshot={!isHovered && !active}
                   reducedMotion={settings.general.reducedMotion}
+                  perfId={`gallery:${scene.id}`}
                 />
                 <button
                   type="button"
@@ -374,9 +379,19 @@ export const WallpaperPage: React.FC = () => {
             >
               <option value={15}>15 FPS (Eco)</option>
               <option value={24}>24 FPS (Film)</option>
-              <option value={30}>30 FPS (Balanced)</option>
-              <option value={60}>60 FPS (High)</option>
+              <option value={30}>30 FPS (Low-Power)</option>
+              <option value={60}>60 FPS (Balanced)</option>
+              <option value={120}>120 FPS (Refresh-Aware)</option>
             </select>
+          </SettingRow>
+          <SettingRow
+            label="Adaptive Quality Scaling"
+            description="Lowers internal render resolution automatically if a frame exceeds budget"
+          >
+            <Toggle
+              checked={wp.adaptiveQuality}
+              onChange={(v) => updateSettings((p) => ({ ...p, wallpaper: { ...p.wallpaper, adaptiveQuality: v } }), false)}
+            />
           </SettingRow>
           <SettingRow
             label="Pause on Fullscreen Apps"

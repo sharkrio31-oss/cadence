@@ -1,14 +1,16 @@
 import React, { useEffect, useRef } from 'react';
 import type { AppSettings, AudioFrame, ColorPalette } from '@/types';
+import { audioBus } from '@/services/audioBus';
 import { hexToRgba } from '@/utils/format';
 
 /**
  * Safety-limited music-reactive screen perimeter glow.
  * Hard-clamps alpha & applies soft attack/release smoothing to prevent harsh full-screen flashes.
+ * Reads directly from audioBus inside RAF — zero React re-renders.
  */
 export const BeatGlowOverlay: React.FC<{
   settings: AppSettings['beatGlow'];
-  audio: AudioFrame;
+  audio?: AudioFrame;
   albumPalette?: ColorPalette;
   preview?: boolean;
 }> = ({ settings, audio, albumPalette, preview = false }) => {
@@ -25,7 +27,9 @@ export const BeatGlowOverlay: React.FC<{
   useEffect(() => {
     let raf = 0;
     const step = () => {
-      const a = audioRef.current;
+      raf = requestAnimationFrame(step);
+      if (document.hidden) return;
+      const a = audioBus.getLastEventAgeMs() >= 0 ? audioBus.get() : (audioRef.current ?? audioBus.get());
       const cfg = cfgRef.current;
       // Combine bass + gentle beat pulse, clamped tightly to avoid harsh flashes
       const raw = Math.min(1, ((a.bass || 0) * 0.72 + (a.beatStrength || 0) * 0.55) * cfg.sensitivity);
@@ -38,7 +42,6 @@ export const BeatGlowOverlay: React.FC<{
         el.style.setProperty('--glow-a', smoothRef.current.toFixed(3));
         el.style.setProperty('--glow-spread', `${Math.round(cfg.thickness * (0.65 + smoothRef.current * 0.8))}px`);
       }
-      raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);

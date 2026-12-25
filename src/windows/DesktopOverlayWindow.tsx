@@ -10,7 +10,6 @@ export const DesktopOverlayWindow: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
   const playback = useAppStore((s) => s.playback);
   const lyrics = useAppStore((s) => s.lyrics);
-  const audio = useAppStore((s) => s.audio);
   const keyboardStats = useAppStore((s) => s.keyboardStats);
   const posMs = usePlaybackClock(playback.track, 90);
 
@@ -42,7 +41,6 @@ export const DesktopOverlayWindow: React.FC = () => {
             mode={settings.desktop.playerMode}
             track={playback.track}
             lyrics={lyrics}
-            audio={audio}
             positionMs={posMs}
             lyricSettings={settings.lyrics}
             scale={settings.desktop.playerScale}
@@ -69,7 +67,6 @@ export const DesktopOverlayWindow: React.FC = () => {
           <LyricRenderer
             lyrics={lyrics}
             track={playback.track}
-            audio={audio}
             positionMs={posMs}
             settings={settings.lyrics}
             reducedMotion={settings.general.reducedMotion}

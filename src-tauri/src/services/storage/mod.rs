@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::models::{
-    CustomWallpaperItem, DiaryDailyPoint, DiaryEntry, DiaryStats, DiaryTopItem, LyricsResult,
-    LyricsSource, LyricsStatus,
+    CustomWallpaperItem, DiaryDailyPoint, DiaryEntry, DiaryStats, DiaryTopItem, InstalledTheme,
+    LyricsResult, LyricsSource, LyricsStatus,
 };
 
 pub struct StorageService {
@@ -105,6 +105,24 @@ impl StorageService {
                 category TEXT NOT NULL,
                 kind TEXT NOT NULL,
                 file_path TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS installed_themes (
+                id TEXT PRIMARY KEY,
+                manifest_json TEXT NOT NULL,
+                install_dir TEXT NOT NULL,
+                preview_path TEXT,
+                wallpaper_path TEXT,
+                installed_at_ms INTEGER NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                source TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS settings_backups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reason TEXT NOT NULL,
+                value_json TEXT NOT NULL,
                 created_at_ms INTEGER NOT NULL
             );
             "#,
@@ -604,6 +622,92 @@ impl StorageService {
     pub fn remove_custom_wallpaper(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock();
         conn.execute("DELETE FROM custom_wallpapers WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    // ---- Settings Backup ----
+
+    pub fn backup_settings(&self, reason: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        let existing: Option<String> = conn
+            .query_row("SELECT value_json FROM settings WHERE key = 'app'", [], |r| r.get(0))
+            .optional()?;
+        if let Some(val) = existing {
+            let now = Utc::now().timestamp_millis();
+            conn.execute(
+                "INSERT INTO settings_backups (reason, value_json, created_at_ms) VALUES (?1, ?2, ?3)",
+                params![reason, val, now],
+            )?;
+            // Retain last 10 backups
+            conn.execute(
+                "DELETE FROM settings_backups WHERE id NOT IN (SELECT id FROM settings_backups ORDER BY id DESC LIMIT 10)",
+                [],
+            )?;
+        }
+        Ok(())
+    }
+
+    // ---- Installed Themes ----
+
+    pub fn list_installed_themes(&self) -> Result<Vec<InstalledTheme>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT manifest_json, install_dir, preview_path, wallpaper_path, installed_at_ms, size_bytes, source
+             FROM installed_themes ORDER BY installed_at_ms DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?.max(0) as u64,
+                r.get::<_, String>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (mj, dir, prev, wp, ts, sz, src) = row?;
+            if let Ok(manifest) = serde_json::from_str(&mj) {
+                out.push(InstalledTheme {
+                    manifest,
+                    install_dir: dir,
+                    preview_path: prev,
+                    wallpaper_path: wp,
+                    installed_at_ms: ts,
+                    size_bytes: sz,
+                    source: src,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn save_installed_theme(&self, t: &InstalledTheme) -> Result<()> {
+        let conn = self.conn.lock();
+        let mj = serde_json::to_string(&t.manifest)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO installed_themes
+             (id, manifest_json, install_dir, preview_path, wallpaper_path, installed_at_ms, size_bytes, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                t.manifest.id,
+                mj,
+                t.install_dir,
+                t.preview_path,
+                t.wallpaper_path,
+                t.installed_at_ms,
+                t.size_bytes as i64,
+                t.source
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_installed_theme(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM installed_themes WHERE id = ?1", params![id])?;
         Ok(())
     }
 }

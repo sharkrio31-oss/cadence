@@ -10,12 +10,16 @@ import type {
   CustomWallpaperItem,
   DiaryEntry,
   DiaryStats,
+  InstalledTheme,
   KeyboardTickEvent,
   LyricsResult,
   LyricsSearchCandidate,
   MonitorInfo,
   PlaybackState,
+  ProcessDiagnostics,
   TaskbarAppearanceStatus,
+  ThemeCatalogEntry,
+  ThemeManifest,
   WeatherForecast,
 } from '@/types';
 
@@ -226,6 +230,33 @@ export const ipc = {
   exportDiaryCsv: () => safeInvoke<string>('export_diary_csv', undefined, ''),
   exportDiaryJson: () => safeInvoke<string>('export_diary_json', undefined, '[]'),
   getDataDir: () => safeInvoke<string>('get_data_dir', undefined, ''),
+
+  // Performance Diagnostics
+  getProcessDiagnostics: () =>
+    safeInvoke<ProcessDiagnostics>('get_process_diagnostics', undefined, {
+      mainWorkingSetMb: 0,
+      mainCpuTimeMs: 0,
+      activeWindows: 1,
+      windowLabels: ['main'],
+      audioProcessUs: 0,
+      audioActive: false,
+      osUptimeHintMs: 0,
+    }),
+  backupSettings: (reason: string) =>
+    safeInvoke<void>('backup_settings', { reason }, undefined),
+
+  // Theme Ecosystem (.cadencetheme)
+  listInstalledThemes: () => safeInvoke<InstalledTheme[]>('list_installed_themes', undefined, []),
+  installThemeFile: (filePath: string) =>
+    safeInvoke<InstalledTheme>('install_theme_file', { filePath }),
+  installThemeUrl: (url: string, expectedSha256?: string | null) =>
+    safeInvoke<InstalledTheme>('install_theme_url', { url, expectedSha256: expectedSha256 ?? null }),
+  uninstallTheme: (themeId: string) =>
+    safeInvoke<void>('uninstall_theme', { themeId }, undefined),
+  exportThemePackage: (manifest: ThemeManifest, outPath: string) =>
+    safeInvoke<number>('export_theme_package', { manifest, outPath }),
+  fetchThemeCatalog: (url: string) =>
+    safeInvoke<ThemeCatalogEntry[]>('fetch_theme_catalog', { url }, []),
 
   // Events
   listen: async <T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> => {

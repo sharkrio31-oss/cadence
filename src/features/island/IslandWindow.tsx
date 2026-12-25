@@ -50,10 +50,16 @@ export const IslandWindow: React.FC = () => {
 
   const isl = settings.island;
 
-  // Dynamically resize the native frameless window so collapsed state never blocks desktop clicks
+  // Dynamically resize the native frameless window with generous shadow padding so corners never clip
   useEffect(() => {
-    const w = expanded ? isl.expandedWidth + 24 : isl.collapsedWidth + (hovered ? 48 : 24);
-    const h = expanded ? isl.expandedHeight + 24 : isl.collapsedHeight + 16;
+    const padX = 36;
+    const padY = 26;
+    const w = expanded
+      ? Math.ceil(isl.expandedWidth + padX)
+      : Math.ceil(isl.collapsedWidth + (hovered ? 24 : 0) + padX);
+    const h = expanded
+      ? Math.ceil(isl.expandedHeight + padY)
+      : Math.ceil(isl.collapsedHeight + padY);
     ipc
       .resizeIsland({
         width: w,
@@ -62,7 +68,7 @@ export const IslandWindow: React.FC = () => {
         positionAlign: isl.align,
         monitorId: isl.monitorId,
       })
-      .catch(() => {});
+      .catch((e) => console.warn('resizeIsland failed:', e));
   }, [expanded, hovered, isl.collapsedWidth, isl.collapsedHeight, isl.expandedWidth, isl.expandedHeight, isl.topOffset, isl.align, isl.monitorId]);
 
   // Collapse when window loses focus (click outside)
@@ -92,6 +98,29 @@ export const IslandWindow: React.FC = () => {
 
   const pct = track && track.durationMs > 0 ? Math.min(100, (posMs / track.durationMs) * 100) : 0;
   const animMs = Math.max(110, Math.round(240 / isl.animationSpeed));
+  const artSize = Math.max(22, isl.collapsedHeight - 16);
+  const accentCol = track ? palette.accent : isl.accentColor || '#7c9dff';
+
+  const pillSurface = (() => {
+    const base = isl.surfaceColor || '#090b12';
+    switch (isl.material) {
+      case 'solid':
+        return base;
+      case 'frosted':
+        return hexToRgba(base, 0.72);
+      case 'album-tint':
+        return `radial-gradient(circle at 18% 50%, ${hexToRgba(palette.dominant, 0.42)}, transparent 65%), ${hexToRgba(base, 0.9)}`;
+      case 'glass':
+      default:
+        return hexToRgba(base, 0.88);
+    }
+  })();
+
+  const expandedSurface = (() => {
+    const base = isl.surfaceColor || '#090b12';
+    if (isl.material === 'solid') return base;
+    return `radial-gradient(circle at 16% 12%, ${hexToRgba(palette.dominant, 0.34)}, transparent 58%), ${hexToRgba(base, isl.material === 'frosted' ? 0.84 : 0.94)}`;
+  })();
 
   return (
     <div
@@ -101,7 +130,9 @@ export const IslandWindow: React.FC = () => {
         display: 'flex',
         justifyContent: 'center',
         alignItems: 'flex-start',
-        paddingTop: 4,
+        paddingTop: 6,
+        paddingLeft: 8,
+        paddingRight: 8,
         background: 'transparent',
       }}
     >
@@ -114,43 +145,41 @@ export const IslandWindow: React.FC = () => {
         style={{
           width: expanded ? isl.expandedWidth : isl.collapsedWidth + (hovered ? 24 : 0),
           height: expanded ? isl.expandedHeight : isl.collapsedHeight,
-          borderRadius: expanded ? 24 : 999,
-          background: expanded
-            ? `radial-gradient(circle at 18% 12%, ${hexToRgba(palette.dominant, 0.3)}, transparent 55%), rgba(9, 11, 18, 0.94)`
-            : 'rgba(8, 10, 16, 0.92)',
-          border: `1px solid ${expanded ? hexToRgba(palette.accent, 0.32) : 'rgba(255,255,255,0.14)'}`,
+          borderRadius: expanded ? 22 : 999,
+          background: expanded ? expandedSurface : pillSurface,
+          border: `1px solid ${expanded ? hexToRgba(accentCol, 0.34) : 'rgba(255,255,255,0.14)'}`,
           boxShadow: expanded
-            ? `0 22px 54px rgba(0,0,0,0.68), 0 0 28px ${hexToRgba(palette.dominant, 0.18)}`
-            : '0 8px 26px rgba(0,0,0,0.52)',
-          backdropFilter: 'blur(26px)',
+            ? `0 14px 34px rgba(0,0,0,0.58), 0 0 22px ${hexToRgba(palette.dominant, 0.16)}`
+            : '0 6px 18px rgba(0,0,0,0.48)',
+          backdropFilter: isl.material === 'solid' ? undefined : isl.material === 'frosted' ? 'blur(34px) saturate(150%)' : 'blur(22px)',
           overflow: 'hidden',
-          transition: `all ${animMs}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+          transition: `width ${animMs}ms cubic-bezier(0.22, 1, 0.36, 1), height ${animMs}ms cubic-bezier(0.22, 1, 0.36, 1), border-radius ${animMs}ms ease, background 180ms ease`,
           cursor: expanded ? 'default' : 'pointer',
           display: 'flex',
           flexDirection: 'column',
         }}
       >
         {!expanded ? (
-          /* Collapsed Pill */
+          /* Collapsed Pill — balanced symmetric inset so artwork & wave never clip */
           <div
             style={{
               height: '100%',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              padding: '0 12px 0 8px',
-              gap: 9,
+              padding: `0 14px 0 ${Math.max(8, Math.round((isl.collapsedHeight - artSize) / 2))}px`,
+              gap: 10,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
               <div
                 style={{
-                  width: Math.max(22, isl.collapsedHeight - 14),
-                  height: Math.max(22, isl.collapsedHeight - 14),
+                  width: artSize,
+                  height: artSize,
                   borderRadius: '50%',
                   overflow: 'hidden',
                   flexShrink: 0,
-                  background: `linear-gradient(135deg, ${palette.dominant}, ${palette.accent})`,
+                  background: `linear-gradient(135deg, ${palette.dominant}, ${accentCol})`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -159,14 +188,14 @@ export const IslandWindow: React.FC = () => {
                 {track?.artworkDataUrl ? (
                   <img src={track.artworkDataUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 ) : (
-                  <Disc3 size={14} color="#fff" />
+                  <Disc3 size={Math.max(12, Math.round(artSize * 0.56))} color="#fff" />
                 )}
               </div>
-              <div style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#f4f6fb' }}>
+              <div style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#f4f6fb' }}>
                 {track?.title || 'Cadence'}
               </div>
             </div>
-            {isl.showPlaybackWave && <EqIndicator playing={isPlaying} color={palette.accent} />}
+            {isl.showPlaybackWave && <EqIndicator playing={isPlaying} color={accentCol} />}
           </div>
         ) : (
           /* Expanded Multi-Page Island */

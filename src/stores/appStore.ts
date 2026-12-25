@@ -16,8 +16,18 @@ import {
   type WeatherForecast,
 } from '@/types';
 import { EVT, ipc } from '@/services/ipc';
+import { audioBus } from '@/services/audioBus';
 import { deepMerge } from '@/utils/format';
 import { soundSynth } from '@/utils/soundSynth';
+
+export function applyThemeCssVars(theme: AppSettings['theme']) {
+  if (typeof document === 'undefined') return;
+  const r = document.documentElement.style;
+  r.setProperty('--accent', theme.uiAccent || '#7c9dff');
+  r.setProperty('--accent-2', theme.uiAccent2 || '#a78bfa');
+  r.setProperty('--bg-surface', theme.uiSurface || '#0d111b');
+  r.setProperty('--bg-base', theme.uiBgBase || '#07090f');
+}
 
 const EMPTY_AUDIO: AudioFrame = {
   rms: 0,
@@ -129,6 +139,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         monitors: mons,
         initialized: true,
       });
+      applyThemeCssVars(merged.theme);
 
       // Configure audio engine
       ipc.configureAudio({
@@ -178,12 +189,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
     );
     unlisteners.push(
       await ipc.listen<AudioFrame>(EVT.AUDIO_FRAME, (audio) => {
-        set({ audio });
+        // Push directly to non-reactive audioBus to prevent 30 Hz React re-renders!
+        audioBus.push(audio);
       }),
     );
     unlisteners.push(
       await ipc.listen<AppSettings>(EVT.SETTINGS_CHANGED, (incoming) => {
-        set({ settings: deepMerge(DEFAULT_SETTINGS, incoming) });
+        const merged = deepMerge(DEFAULT_SETTINGS, incoming);
+        applyThemeCssVars(merged.theme);
+        set({ settings: merged });
       }),
     );
     unlisteners.push(
@@ -213,6 +227,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   updateSettings: async (updater, syncWindows = true) => {
     const prev = get().settings;
     const next = updater(prev);
+    applyThemeCssVars(next.theme);
     set({ settings: next });
 
     // Debounce disk persistence while keeping live UI instant
@@ -349,7 +364,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ipc.getDiaryStats(),
       ]);
       set({ diaryEntries: entries, diaryStats: stats });
-    } catch {}
+    } catch (e) {
+      console.warn('refreshDiary failed:', e);
+    }
   },
 
   refreshGallery: async () => {
@@ -359,7 +376,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ipc.listCustomWallpapers(),
       ]);
       set({ wallpaperFavorites: favs, customWallpapers: custom });
-    } catch {}
+    } catch (e) {
+      console.warn('refreshGallery failed:', e);
+    }
   },
 
   setLyrics: (res) => set({ lyrics: res }),

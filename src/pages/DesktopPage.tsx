@@ -12,7 +12,6 @@ export const DesktopPage: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
   const playback = useAppStore((s) => s.playback);
   const lyrics = useAppStore((s) => s.lyrics);
-  const audio = useAppStore((s) => s.audio);
   const monitors = useAppStore((s) => s.monitors);
   const capabilities = useAppStore((s) => s.capabilities);
   const updateSettings = useAppStore((s) => s.updateSettings);
@@ -59,6 +58,17 @@ export const DesktopPage: React.FC = () => {
                 checked={isl.hideWhenIdle}
                 onChange={(v) => updateSettings((p) => ({ ...p, island: { ...p.island, hideWhenIdle: v } }), false)}
               />
+            </SettingRow>
+            <SettingRow label="Island Material">
+              <select
+                value={isl.material}
+                onChange={(e) => updateSettings((p) => ({ ...p, island: { ...p.island, material: e.target.value as any } }), false)}
+              >
+                <option value="glass">Glass</option>
+                <option value="frosted">Frosted Blur</option>
+                <option value="solid">Solid Dark</option>
+                <option value="album-tint">Album Tint</option>
+              </select>
             </SettingRow>
             <SettingRow label="Playback Wave Indicator">
               <Toggle
@@ -172,7 +182,6 @@ export const DesktopPage: React.FC = () => {
               mode={dk.playerMode}
               track={playback.track}
               lyrics={lyrics}
-              audio={audio}
               positionMs={posMs}
               lyricSettings={settings.lyrics}
               scale={dk.playerMode === 'aura' ? 0.78 : 0.9}
@@ -332,7 +341,7 @@ export const DesktopPage: React.FC = () => {
         <div className="card">
           <div className="card-title">Beat Glow Perimeter</div>
           <div style={{ height: 92, borderRadius: 14, overflow: 'hidden', background: '#05070c', border: '1px solid var(--border-subtle)', marginBottom: 12 }}>
-            <BeatGlowOverlay settings={bg} audio={audio} albumPalette={playback.track?.palette} preview />
+            <BeatGlowOverlay settings={bg} albumPalette={playback.track?.palette} preview />
           </div>
           <SettingRow label="Enable Beat Glow" description="Music-reactive edge glow with soft flash limiter">
             <Toggle

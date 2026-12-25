@@ -95,14 +95,18 @@ fn audio_worker(
 
     let mut ring = vec![0.0f32; FFT_SIZE];
     let mut ring_len = 0usize;
+    let mut last_was_silent = false;
 
     while running.load(Ordering::Relaxed) {
         let cfg = config.read().clone();
         if !cfg.enabled {
-            let idle = AudioFrame::default();
-            *latest.write() = idle.clone();
-            let _ = app.emit(EVT_AUDIO_FRAME, &idle);
-            thread::sleep(Duration::from_millis(250));
+            if !last_was_silent {
+                let idle = AudioFrame::default();
+                *latest.write() = idle.clone();
+                let _ = app.emit(EVT_AUDIO_FRAME, &idle);
+                last_was_silent = true;
+            }
+            thread::sleep(Duration::from_millis(300));
             continue;
         }
 
@@ -110,9 +114,11 @@ fn audio_worker(
         let emit_interval = Duration::from_millis((1000 / fps) as u64);
 
         if cfg.synthetic_mode {
+            last_was_silent = false;
+            let t0 = Instant::now();
             let t = synth_start.elapsed().as_secs_f64();
             generate_synthetic_samples(&mut synth_buf, t, 48_000.0);
-            let frame = analyzer.process_samples(
+            let mut frame = analyzer.process_samples(
                 &synth_buf,
                 48_000.0,
                 cfg.sensitivity,
@@ -120,6 +126,7 @@ fn audio_worker(
                 cfg.release,
                 true,
             );
+            frame.process_us = t0.elapsed().as_micros() as u64;
             *latest.write() = frame.clone();
             let _ = app.emit(EVT_AUDIO_FRAME, &frame);
             thread::sleep(emit_interval);
@@ -151,7 +158,8 @@ fn audio_worker(
                     Ok(sr) => {
                         if last_emit.elapsed() >= emit_interval {
                             last_emit = Instant::now();
-                            let frame = analyzer.process_samples(
+                            let t0 = Instant::now();
+                            let mut frame = analyzer.process_samples(
                                 &ring[..ring_len],
                                 sr as f32,
                                 cfg.sensitivity,
@@ -159,10 +167,18 @@ fn audio_worker(
                                 cfg.release,
                                 false,
                             );
+                            frame.process_us = t0.elapsed().as_micros() as u64;
+                            let is_silent = frame.rms < 0.004 && frame.bass < 0.004 && !frame.beat;
+                            if is_silent && last_was_silent {
+                                // Skip redundant silent IPC traffic while desktop is quiet
+                                thread::sleep(Duration::from_millis(60));
+                                continue;
+                            }
+                            last_was_silent = is_silent;
                             *latest.write() = frame.clone();
                             let _ = app.emit(EVT_AUDIO_FRAME, &frame);
                         }
-                        thread::sleep(Duration::from_millis(12));
+                        thread::sleep(Duration::from_millis(if last_was_silent { 45 } else { 14 }));
                     }
                     Err(_) => {
                         // Device changed or disconnected — reopen cleanly

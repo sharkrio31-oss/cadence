@@ -18,13 +18,15 @@ import { usePlaybackClock } from '@/hooks/usePlaybackClock';
 import { formatTimeMs, hexToRgba } from '@/utils/format';
 import { describeLyricsSyncMode } from '@/utils/lyricsSync';
 import { Toggle } from '@/components/ui';
+import { AudioSpectrumCanvas } from '@/components/AudioSpectrumCanvas';
+import { useAudioMetrics } from '@/hooks/useAudioMetrics';
 import { WallpaperCanvas } from '@/features/wallpaper/WallpaperCanvas';
 import { DEFAULT_SCENE_CONFIG } from '@/types';
 
 export const OverviewPage: React.FC = () => {
   const playback = useAppStore((s) => s.playback);
   const lyrics = useAppStore((s) => s.lyrics);
-  const audio = useAppStore((s) => s.audio);
+  const audio = useAudioMetrics(220);
   const settings = useAppStore((s) => s.settings);
   const wallpaperStatus = useAppStore((s) => s.wallpaperStatus);
   const updateSettings = useAppStore((s) => s.updateSettings);
@@ -244,15 +246,16 @@ export const OverviewPage: React.FC = () => {
             <WallpaperCanvas
               sceneId={settings.wallpaper.activeId}
               config={settings.wallpaper.perScene[settings.wallpaper.activeId] ?? DEFAULT_SCENE_CONFIG}
-              audio={audio}
               albumPalette={track?.palette}
               isPlaying={isPlaying}
               fpsLimit={24}
+              adaptiveQuality={settings.wallpaper.adaptiveQuality}
               reducedMotion={settings.general.reducedMotion}
+              perfId="overview-preview"
             />
           </div>
 
-          {/* Compact live spectrum readout */}
+          {/* Compact live spectrum readout (zero React re-renders) */}
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -263,19 +266,8 @@ export const OverviewPage: React.FC = () => {
                 Bass {Math.round(audio.bass * 100)}% · Mid {Math.round(audio.mid * 100)}% · High {Math.round(audio.high * 100)}%
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 34, padding: '4px 6px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
-              {audio.spectrum.map((v, i) => (
-                <div
-                  key={i}
-                  style={{
-                    flex: 1,
-                    height: `${Math.max(8, Math.round(v * 100))}%`,
-                    borderRadius: 4,
-                    background: `linear-gradient(to top, ${palette.dominant}, ${palette.accent})`,
-                    transition: 'height 70ms linear',
-                  }}
-                />
-              ))}
+            <div style={{ padding: '4px 6px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
+              <AudioSpectrumCanvas colorA={palette.dominant} colorB={palette.accent} height={30} bars={24} fpsLimit={24} />
             </div>
           </div>
         </div>

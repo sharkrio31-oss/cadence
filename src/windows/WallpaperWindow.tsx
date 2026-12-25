@@ -11,7 +11,6 @@ export const WallpaperWindow: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
   const playback = useAppStore((s) => s.playback);
   const lyrics = useAppStore((s) => s.lyrics);
-  const audio = useAppStore((s) => s.audio);
   const customWallpapers = useAppStore((s) => s.customWallpapers);
   const [fsPaused, setFsPaused] = useState(false);
 
@@ -27,7 +26,9 @@ export const WallpaperWindow: React.FC = () => {
       try {
         const fs = await ipc.isFullscreenActive();
         setFsPaused(fs);
-      } catch {}
+      } catch (e) {
+        console.warn('isFullscreenActive check failed:', e);
+      }
     }, 2500);
     return () => window.clearInterval(id);
   }, [settings.wallpaper.pauseOnFullscreen]);
@@ -65,12 +66,13 @@ export const WallpaperWindow: React.FC = () => {
         <WallpaperCanvas
           sceneId={activeId}
           config={sceneCfg}
-          audio={audio}
           albumPalette={playback.track?.palette}
           isPlaying={playback.track?.status === 'playing'}
           fpsLimit={settings.wallpaper.fpsLimit}
+          adaptiveQuality={settings.wallpaper.adaptiveQuality}
           paused={fsPaused}
           reducedMotion={settings.general.reducedMotion}
+          perfId="desktop-wallpaper"
         />
       )}
 
@@ -91,7 +93,6 @@ export const WallpaperWindow: React.FC = () => {
           <LyricRenderer
             lyrics={lyrics}
             track={playback.track}
-            audio={audio}
             positionMs={posMs}
             settings={{ ...settings.lyrics, backgroundMode: 'transparent' }}
             reducedMotion={settings.general.reducedMotion}

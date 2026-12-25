@@ -8,7 +8,7 @@ interface DesktopPlayerProps {
   mode: DesktopPlayerMode;
   track: Track | null;
   lyrics: LyricsResult | null;
-  audio: AudioFrame;
+  audio?: AudioFrame;
   positionMs: number;
   lyricSettings: AppSettings['lyrics'];
   scale?: number;
@@ -38,7 +38,7 @@ export const DesktopPlayer: React.FC<DesktopPlayerProps> = ({
     light: '#f1f5f9',
     isDark: true,
   };
-  const pulse = isPlaying ? 1 + (audio.beatStrength || 0) * 0.035 : 1;
+  const pulse = isPlaying ? 1 + (audio?.beatStrength ?? 0) * 0.035 : 1;
 
   if (mode === 'turntable') {
     return (
@@ -98,7 +98,7 @@ export const DesktopPlayer: React.FC<DesktopPlayerProps> = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              boxShadow: `0 0 ${16 + (audio.bass || 0) * 24}px ${hexToRgba(palette.accent, 0.35)}`,
+              boxShadow: `0 0 ${16 + (audio?.bass ?? 0) * 24}px ${hexToRgba(palette.accent, 0.35)}`,
               transform: `scale(${pulse})`,
               position: 'relative',
               zIndex: 1,

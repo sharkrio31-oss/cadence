@@ -16,6 +16,7 @@ use services::keyboard::KeyboardService;
 use services::lyrics::LyricsService;
 use services::media::MediaService;
 use services::storage::StorageService;
+use services::themes::ThemeService;
 use services::wallpaper::WallpaperHostService;
 use services::weather::WeatherService;
 
@@ -32,6 +33,7 @@ pub fn run() {
     let weather = Arc::new(WeatherService::new(storage.clone()));
     let wallpaper_host = Arc::new(WallpaperHostService::new());
     let keyboard = Arc::new(KeyboardService::new());
+    let themes = Arc::new(ThemeService::new(storage.clone()));
 
     let app_state = AppState {
         storage: storage.clone(),
@@ -41,6 +43,7 @@ pub fn run() {
         weather: weather.clone(),
         wallpaper_host: wallpaper_host.clone(),
         keyboard: keyboard.clone(),
+        themes: themes.clone(),
     };
 
     tauri::Builder::default()
@@ -105,6 +108,14 @@ pub fn run() {
             commands::export_diary_csv,
             commands::export_diary_json,
             commands::get_data_dir,
+            commands::get_process_diagnostics,
+            commands::backup_settings,
+            commands::list_installed_themes,
+            commands::install_theme_file,
+            commands::install_theme_url,
+            commands::uninstall_theme,
+            commands::export_theme_package,
+            commands::fetch_theme_catalog,
         ])
         .on_window_event(|window, event| {
             if window.label() == "main" {

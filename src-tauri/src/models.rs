@@ -173,6 +173,8 @@ pub struct AudioFrame {
     pub is_synthetic: bool,
     pub active: bool,
     pub error: Option<String>,
+    #[serde(default)]
+    pub process_us: u64,
 }
 
 impl Default for AudioFrame {
@@ -188,8 +190,101 @@ impl Default for AudioFrame {
             is_synthetic: false,
             active: false,
             error: None,
+            process_us: 0,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessDiagnostics {
+    pub main_working_set_mb: f64,
+    pub main_cpu_time_ms: u64,
+    pub active_windows: usize,
+    pub window_labels: Vec<String>,
+    pub audio_process_us: u64,
+    pub audio_active: bool,
+    pub os_uptime_hint_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeManifest {
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub description: String,
+    pub version: String,
+    #[serde(default)]
+    pub preview_image: Option<String>,
+    #[serde(default)]
+    pub wallpaper_asset: Option<String>,
+    #[serde(default = "default_theme_category")]
+    pub category: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub license: String,
+    #[serde(default)]
+    pub license_url: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub checksums: std::collections::HashMap<String, String>,
+    #[serde(default = "default_min_version")]
+    pub min_cadence_version: String,
+    #[serde(default)]
+    pub compatible_features: Vec<String>,
+    #[serde(default)]
+    pub recommended_fps: Option<u32>,
+    pub config: serde_json::Value,
+}
+
+fn default_theme_category() -> String {
+    "Community".to_string()
+}
+
+fn default_min_version() -> String {
+    "1.0.0".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledTheme {
+    pub manifest: ThemeManifest,
+    pub install_dir: String,
+    pub preview_path: Option<String>,
+    pub wallpaper_path: Option<String>,
+    pub installed_at_ms: i64,
+    pub size_bytes: u64,
+    pub source: String, // "local" | "remote" | "preset"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeCatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub description: String,
+    pub version: String,
+    pub category: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub license: String,
+    #[serde(default)]
+    pub license_url: Option<String>,
+    #[serde(default)]
+    pub preview_url: Option<String>,
+    pub download_url: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub featured: bool,
+    #[serde(default)]
+    pub trending: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

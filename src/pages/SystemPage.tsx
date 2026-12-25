@@ -15,11 +15,13 @@ import { useAppStore } from '@/stores/appStore';
 import { ipc } from '@/services/ipc';
 import { formatTemp, weatherLabel } from '@/utils/format';
 import { SettingRow, SliderField, Toggle } from '@/components/ui';
+import { AudioSpectrumCanvas } from '@/components/AudioSpectrumCanvas';
+import { useAudioMetrics } from '@/hooks/useAudioMetrics';
 import type { CitySearchResult } from '@/types';
 
 export const SystemPage: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
-  const audio = useAppStore((s) => s.audio);
+  const audio = useAudioMetrics(200);
   const audioSessions = useAppStore((s) => s.audioSessions);
   const monitors = useAppStore((s) => s.monitors);
   const bluetoothDevices = useAppStore((s) => s.bluetoothDevices);
@@ -128,19 +130,8 @@ export const SystemPage: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 4, height: 108, padding: 12, borderRadius: 12, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-subtle)' }}>
-              {audio.spectrum.map((v, i) => (
-                <div
-                  key={i}
-                  style={{
-                    flex: 1,
-                    height: `${Math.max(5, Math.round(v * 100))}%`,
-                    borderRadius: 4,
-                    background: 'linear-gradient(to top, var(--accent), var(--accent-3))',
-                    transition: 'height 65ms linear',
-                  }}
-                />
-              ))}
+            <div style={{ padding: 12, borderRadius: 12, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-subtle)' }}>
+              <AudioSpectrumCanvas colorA="var(--accent)" colorB="var(--accent-3)" height={84} bars={24} fpsLimit={30} />
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, textAlign: 'center', fontSize: 11.5 }}>
               {[

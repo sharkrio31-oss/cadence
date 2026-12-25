@@ -285,13 +285,15 @@ dependencies = [
 
 [[package]]
 name = "cadence"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
+ "crc32fast",
  "directories",
  "env_logger",
+ "flate2",
  "image",
  "log",
  "once_cell",
@@ -302,6 +304,7 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

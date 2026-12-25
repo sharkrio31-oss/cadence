@@ -13,11 +13,12 @@ import {
   findActiveWordIndex,
 } from '@/utils/lyricsSync';
 import { hexToRgba } from '@/utils/format';
+import { AudioSpectrumCanvas } from '@/components/AudioSpectrumCanvas';
 
 interface LyricRendererProps {
   lyrics: LyricsResult | null;
   track: Track | null;
-  audio: AudioFrame;
+  audio?: AudioFrame;
   positionMs: number;
   settings: AppSettings['lyrics'];
   previewMode?: boolean;
@@ -60,7 +61,7 @@ export const LyricRenderer: React.FC<LyricRendererProps> = ({
     return lyrics.lines;
   }, [previewMode, lyrics]);
 
-  const effectivePos = previewMode ? (Date.now() % 11200) : positionMs;
+  const effectivePos = previewMode ? positionMs % 11200 : positionMs;
   const offsetMs = previewMode ? 0 : (lyrics?.offsetMs ?? 0);
   const activeIdx = findActiveLineIndex(lines, effectivePos, offsetMs);
   const safeIdx = activeIdx >= 0 ? activeIdx : 0;
@@ -77,7 +78,7 @@ export const LyricRenderer: React.FC<LyricRendererProps> = ({
   const accentColor = settings.useAlbumColors ? palette.accent : settings.customAccentColor;
   const secondaryColor = settings.useAlbumColors ? palette.secondary : palette.dominant;
 
-  const beatBoost = reducedMotion ? 0 : (audio.beatStrength || 0) * settings.animationIntensity;
+  const beatBoost = reducedMotion ? 0 : ((audio?.beatStrength ?? 0) * settings.animationIntensity);
   const fontSize = compact ? Math.max(12, Math.round(settings.fontSize * 0.54)) : settings.fontSize;
 
   const bgStyle: React.CSSProperties = useMemo(() => {
@@ -367,17 +368,19 @@ export const LyricRenderer: React.FC<LyricRendererProps> = ({
         <div
           style={{
             ...baseTextStyle,
-            fontSize: fontSize * 1.24,
+            fontSize: fontSize * 1.18,
             fontWeight: 800,
             letterSpacing: '-0.02em',
-            backgroundImage: `linear-gradient(120deg, #f8fafc 0%, ${accentColor} 32%, #ffffff 50%, ${secondaryColor} 72%, #cbd5e1 100%)`,
-            backgroundSize: '200% auto',
+            lineHeight: 1.2,
+            padding: '0 8px',
+            backgroundImage: `linear-gradient(120deg, #f8fafc 0%, ${accentColor} 30%, #ffffff 50%, ${secondaryColor} 72%, #cbd5e1 100%)`,
+            backgroundSize: '220% auto',
             backgroundPosition: `${Math.round(progress * 100)}% 50%`,
             WebkitBackgroundClip: 'text',
             WebkitTextFillColor: 'transparent',
             textShadow: 'none',
-            filter: `drop-shadow(0 6px 24px ${hexToRgba(accentColor, 0.38)})`,
-            maxWidth: '92%',
+            filter: `drop-shadow(0 4px 18px ${hexToRgba(accentColor, 0.36)})`,
+            maxWidth: '94%',
           }}
         >
           {activeLine?.text}
@@ -388,11 +391,11 @@ export const LyricRenderer: React.FC<LyricRendererProps> = ({
 
     case 'fly-through': {
       body = (
-        <div style={{ perspective: 540, width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+        <div style={{ perspective: 620, width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden' }}>
           {windowLines(1, 2).map((line) => {
             const rel = line.index - safeIdx;
-            const z = rel === 0 ? progress * 60 : -rel * 160;
-            const opacity = rel === 0 ? 1 : Math.max(0.14, 0.6 - Math.abs(rel) * 0.24);
+            const z = rel === 0 ? Math.min(48, progress * 48) : -rel * 140;
+            const opacity = rel === 0 ? 1 : Math.max(0.14, 0.56 - Math.abs(rel) * 0.22);
             return (
               <div
                 key={line.index}
@@ -400,8 +403,9 @@ export const LyricRenderer: React.FC<LyricRendererProps> = ({
                   ...baseTextStyle,
                   position: 'absolute',
                   opacity,
+                  filter: rel === 0 ? 'blur(0px)' : `blur(${Math.min(3, Math.abs(rel) * 1.2)}px)`,
                   transform: `translateZ(${z}px) translateY(${rel * (compact ? 18 : 34)}px)`,
-                  transition: `transform ${Math.max(120, 320 / settings.animationSpeed)}ms ease, opacity 260ms ease`,
+                  transition: `transform ${Math.max(120, 320 / settings.animationSpeed)}ms cubic-bezier(0.22,1,0.36,1), opacity 260ms ease`,
                   maxWidth: '88%',
                 }}
               >
@@ -417,16 +421,19 @@ export const LyricRenderer: React.FC<LyricRendererProps> = ({
     case 'tunnel': {
       const rings = compact ? [0, 1, 2] : [0, 1, 2, 3];
       body = (
-        <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+        <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', padding: '0 10px' }}>
           {rings.map((r) => (
             <div
               key={r}
               style={{
                 ...baseTextStyle,
                 position: 'absolute',
-                transform: `scale(${1 + r * 0.28 + beatBoost * 0.04})`,
-                opacity: r === 0 ? 1 : 0.22 - r * 0.05,
+                transform: `scale(${1 + r * (compact ? 0.2 : 0.26) + beatBoost * 0.035})`,
+                opacity: r === 0 ? 1 : Math.max(0.06, 0.22 - r * 0.055),
                 color: r === 0 ? textColor : accentColor,
+                maxWidth: '88%',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
               }}
             >
@@ -523,30 +530,19 @@ export const LyricRenderer: React.FC<LyricRendererProps> = ({
     }
 
     case 'waveform': {
-      const bars = compact ? 12 : 24;
       body = (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: compact ? 8 : 16, width: '92%' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: compact ? 8 : 14, width: '92%' }}>
           <div style={{ ...baseTextStyle, maxWidth: '100%' }}>
             {activeLine && renderWords(activeLine, true)}
           </div>
-          <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: compact ? 3 : 5, height: compact ? 22 : 42 }}>
-            {Array.from({ length: bars }).map((_, i) => {
-              const raw = audio.spectrum[i % audio.spectrum.length] ?? 0.08;
-              const fallback = 0.18 + 0.14 * Math.sin(effectivePos * 0.006 + i * 0.7);
-              const val = audio.active ? Math.max(0.08, raw) : fallback;
-              return (
-                <div
-                  key={i}
-                  style={{
-                    width: compact ? 3 : 5,
-                    height: `${Math.round(val * 100)}%`,
-                    borderRadius: 99,
-                    background: `linear-gradient(to top, ${accentColor}, ${secondaryColor})`,
-                    transition: 'height 70ms linear',
-                  }}
-                />
-              );
-            })}
+          <div style={{ width: compact ? '68%' : '56%', maxWidth: 420 }}>
+            <AudioSpectrumCanvas
+              colorA={accentColor}
+              colorB={secondaryColor}
+              height={compact ? 22 : 42}
+              bars={compact ? 14 : 24}
+              fpsLimit={compact ? 20 : 30}
+            />
           </div>
         </div>
       );

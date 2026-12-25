@@ -7,17 +7,20 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::events::{EVT_DIARY_UPDATED, EVT_LYRICS_UPDATED, EVT_SETTINGS_CHANGED};
 use crate::models::{
     AppCapabilities, AudioFrame, AudioSessionInfo, BluetoothDeviceInfo, CitySearchResult,
-    CustomWallpaperItem, DiaryEntry, DiaryStats, KeyboardTickEvent, LyricsResult,
-    LyricsSearchCandidate, MonitorInfo, PlaybackState, TaskbarAppearanceStatus, WeatherForecast,
+    CustomWallpaperItem, DiaryEntry, DiaryStats, InstalledTheme, KeyboardTickEvent, LyricsResult,
+    LyricsSearchCandidate, MonitorInfo, PlaybackState, ProcessDiagnostics, TaskbarAppearanceStatus,
+    ThemeCatalogEntry, ThemeManifest, WeatherForecast,
 };
 use crate::services::audio::{AudioConfig, AudioService};
 use crate::services::audio_sessions;
 use crate::services::bluetooth;
+use crate::services::diagnostics;
 use crate::services::display;
 use crate::services::keyboard::KeyboardService;
 use crate::services::lyrics::LyricsService;
 use crate::services::media::MediaService;
 use crate::services::storage::StorageService;
+use crate::services::themes::ThemeService;
 use crate::services::wallpaper::{detect_capabilities, WallpaperHostService};
 use crate::services::weather::WeatherService;
 use crate::windows as win_mgr;
@@ -30,6 +33,7 @@ pub struct AppState {
     pub weather: Arc<WeatherService>,
     pub wallpaper_host: Arc<WallpaperHostService>,
     pub keyboard: Arc<KeyboardService>,
+    pub themes: Arc<ThemeService>,
 }
 
 // ---- Playback / Media ----
@@ -538,4 +542,74 @@ pub fn export_diary_json(state: State<'_, AppState>) -> Result<String, String> {
 #[tauri::command]
 pub fn get_data_dir(state: State<'_, AppState>) -> String {
     state.storage.data_dir.to_string_lossy().to_string()
+}
+
+// ---- Performance Diagnostics ----
+
+#[tauri::command]
+pub fn get_process_diagnostics(app: AppHandle, state: State<'_, AppState>) -> ProcessDiagnostics {
+    let labels: Vec<String> = app.webview_windows().keys().cloned().collect();
+    let frame = state.audio.get_latest_frame();
+    diagnostics::collect_diagnostics(labels, &frame)
+}
+
+#[tauri::command]
+pub fn backup_settings(state: State<'_, AppState>, reason: String) -> Result<(), String> {
+    state.storage.backup_settings(&reason).map_err(|e| e.to_string())
+}
+
+// ---- Theme Ecosystem (.cadencetheme) ----
+
+#[tauri::command]
+pub fn list_installed_themes(state: State<'_, AppState>) -> Result<Vec<InstalledTheme>, String> {
+    state.themes.list_installed().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn install_theme_file(
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<InstalledTheme, String> {
+    state
+        .themes
+        .install_from_file(std::path::Path::new(&file_path), "local")
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn install_theme_url(
+    state: State<'_, AppState>,
+    url: String,
+    expected_sha256: Option<String>,
+) -> Result<InstalledTheme, String> {
+    state
+        .themes
+        .install_from_url(&url, expected_sha256.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn uninstall_theme(state: State<'_, AppState>, theme_id: String) -> Result<(), String> {
+    state.themes.uninstall(&theme_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn export_theme_package(
+    state: State<'_, AppState>,
+    manifest: ThemeManifest,
+    out_path: String,
+) -> Result<u64, String> {
+    state
+        .themes
+        .export_package(&manifest, std::path::Path::new(&out_path))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn fetch_theme_catalog(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<Vec<ThemeCatalogEntry>, String> {
+    state.themes.fetch_catalog(&url).await.map_err(|e| e.to_string())
 }

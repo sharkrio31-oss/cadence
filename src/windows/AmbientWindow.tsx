@@ -15,7 +15,6 @@ export const AmbientWindow: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
   const playback = useAppStore((s) => s.playback);
   const lyrics = useAppStore((s) => s.lyrics);
-  const audio = useAppStore((s) => s.audio);
   const track = playback.track;
   const posMs = usePlaybackClock(track, 90);
 
@@ -88,7 +87,6 @@ export const AmbientWindow: React.FC = () => {
             <LyricRenderer
               lyrics={lyrics}
               track={track}
-              audio={audio}
               positionMs={posMs}
               settings={{ ...settings.lyrics, backgroundMode: 'transparent', fontSize: 38 }}
             />

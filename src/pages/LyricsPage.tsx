@@ -13,7 +13,6 @@ export const LyricsPage: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
   const playback = useAppStore((s) => s.playback);
   const lyrics = useAppStore((s) => s.lyrics);
-  const audio = useAppStore((s) => s.audio);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setLyrics = useAppStore((s) => s.setLyrics);
   const showToast = useAppStore((s) => s.showToast);
@@ -108,7 +107,6 @@ export const LyricsPage: React.FC = () => {
         <LyricRenderer
           lyrics={lyrics}
           track={track}
-          audio={audio}
           positionMs={posMs}
           settings={ls}
           previewMode={!lyrics || !lyrics.lines.length}
@@ -141,8 +139,7 @@ export const LyricsPage: React.FC = () => {
                   <LyricRenderer
                     lyrics={null}
                     track={track}
-                    audio={audio}
-                    positionMs={posMs}
+                    positionMs={3600}
                     settings={{ ...ls, backgroundMode: 'aura', fontSize: 22 }}
                     styleOverride={st.id}
                     previewMode

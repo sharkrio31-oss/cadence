@@ -40,13 +40,25 @@ export function resolveScenePalette(
   return WALLPAPER_PALETTES[meta?.defaultPalette || 'midnight'];
 }
 
+const rgbaMemo = new Map<string, string>();
 function rgba(hex: string, alpha: number): string {
-  const c = hex.replace('#', '');
-  if (c.length !== 6) return `rgba(124,157,255,${alpha})`;
-  const r = parseInt(c.slice(0, 2), 16);
-  const g = parseInt(c.slice(2, 4), 16);
-  const b = parseInt(c.slice(4, 6), 16);
-  return `rgba(${r},${g},${b},${alpha})`;
+  const qAlpha = Math.round(Math.max(0, Math.min(1, alpha)) * 100) / 100;
+  const key = `${hex}|${qAlpha}`;
+  const hit = rgbaMemo.get(key);
+  if (hit) return hit;
+  const c = hex.charCodeAt(0) === 35 ? hex.slice(1) : hex;
+  let res: string;
+  if (c.length !== 6) {
+    res = `rgba(124,157,255,${qAlpha})`;
+  } else {
+    const r = parseInt(c.slice(0, 2), 16);
+    const g = parseInt(c.slice(2, 4), 16);
+    const b = parseInt(c.slice(4, 6), 16);
+    res = `rgba(${r},${g},${b},${qAlpha})`;
+  }
+  if (rgbaMemo.size > 512) rgbaMemo.clear();
+  rgbaMemo.set(key, res);
+  return res;
 }
 
 type SceneFn = (s: SceneRenderCtx, state: Record<string, any>) => void;

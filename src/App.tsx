@@ -3,10 +3,12 @@ import {
   Activity,
   BookOpen,
   Disc3,
+  Gauge,
   LayoutGrid,
   Minus,
   MonitorPlay,
   Music2,
+  Palette,
   Settings,
   Square,
   X,
@@ -20,6 +22,8 @@ import { WallpaperPage } from '@/pages/WallpaperPage';
 import { DesktopPage } from '@/pages/DesktopPage';
 import { SystemPage } from '@/pages/SystemPage';
 import { DiaryPage, SettingsExtrasPage } from '@/pages/ExtrasPage';
+import { ThemesPage } from '@/pages/ThemesPage';
+import { DiagnosticsPage } from '@/pages/DiagnosticsPage';
 import { IslandWindow } from '@/features/island/IslandWindow';
 import { DesktopOverlayWindow } from '@/windows/DesktopOverlayWindow';
 import { WallpaperWindow } from '@/windows/WallpaperWindow';
@@ -33,11 +37,13 @@ function getWindowView(): string {
 
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'themes', label: 'Theme Gallery', icon: Palette },
   { id: 'lyrics', label: 'Lyrics Engine', icon: Music2 },
   { id: 'wallpapers', label: 'Live Wallpapers', icon: MonitorPlay },
   { id: 'desktop', label: 'Island & Desktop', icon: Disc3 },
   { id: 'system', label: 'Audio & System', icon: Activity },
   { id: 'diary', label: 'Listening Diary', icon: BookOpen },
+  { id: 'diagnostics', label: 'Diagnostics', icon: Gauge },
   { id: 'settings', label: 'Extras & Settings', icon: Settings },
 ];
 
@@ -74,6 +80,8 @@ export const App: React.FC = () => {
 
   const renderPage = () => {
     switch (activeNav) {
+      case 'themes':
+        return <ThemesPage />;
       case 'lyrics':
         return <LyricsPage />;
       case 'wallpapers':
@@ -84,6 +92,8 @@ export const App: React.FC = () => {
         return <SystemPage />;
       case 'diary':
         return <DiaryPage />;
+      case 'diagnostics':
+        return <DiagnosticsPage />;
       case 'settings':
         return <SettingsExtrasPage />;
       case 'overview':

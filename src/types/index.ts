@@ -110,7 +110,69 @@ export interface AudioFrame {
   isSynthetic: boolean;
   active: boolean;
   error: string | null;
+  processUs?: number;
 }
+
+export interface ProcessDiagnostics {
+  mainWorkingSetMb: number;
+  mainCpuTimeMs: number;
+  activeWindows: number;
+  windowLabels: string[];
+  audioProcessUs: number;
+  audioActive: boolean;
+  osUptimeHintMs: number;
+}
+
+export interface ThemeManifest {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  version: string;
+  previewImage?: string | null;
+  wallpaperAsset?: string | null;
+  category: string;
+  tags: string[];
+  license: string;
+  licenseUrl?: string | null;
+  sourceUrl?: string | null;
+  checksums: Record<string, string>;
+  minCadenceVersion: string;
+  compatibleFeatures: string[];
+  recommendedFps?: number | null;
+  config: Record<string, any>;
+}
+
+export interface InstalledTheme {
+  manifest: ThemeManifest;
+  installDir: string;
+  previewPath: string | null;
+  wallpaperPath: string | null;
+  installedAtMs: number;
+  sizeBytes: number;
+  source: string;
+}
+
+export interface ThemeCatalogEntry {
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  version: string;
+  category: string;
+  tags: string[];
+  license: string;
+  licenseUrl?: string | null;
+  previewUrl?: string | null;
+  downloadUrl: string;
+  sizeBytes: number;
+  sha256?: string | null;
+  featured: boolean;
+  trending: boolean;
+}
+
+export type IslandMaterial = 'glass' | 'frosted' | 'solid' | 'album-tint';
 
 export interface AudioSessionInfo {
   id: string;
@@ -357,6 +419,9 @@ export interface AppSettings {
     hideWhenIdle: boolean;
     animationSpeed: number;
     showPlaybackWave: boolean;
+    material: IslandMaterial;
+    accentColor: string;
+    surfaceColor: string;
     monitorId: string | null;
   };
   desktop: {
@@ -389,9 +454,19 @@ export interface AppSettings {
     enabled: boolean;
     activeId: string; // scene id or custom-<id>
     monitorId: string | null;
-    fpsLimit: 15 | 24 | 30 | 60;
+    fpsLimit: 15 | 24 | 30 | 60 | 120;
+    adaptiveQuality: boolean;
     pauseOnFullscreen: boolean;
     perScene: Record<string, WallpaperSceneConfig>;
+  };
+  theme: {
+    activePresetId: string;
+    uiAccent: string;
+    uiAccent2: string;
+    uiSurface: string;
+    uiBgBase: string;
+    catalogUrl: string;
+    favorites: string[];
   };
   audio: {
     enabled: boolean;
@@ -492,6 +567,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     hideWhenIdle: false,
     animationSpeed: 1.0,
     showPlaybackWave: true,
+    material: 'glass',
+    accentColor: '#7c9dff',
+    surfaceColor: '#090b12',
     monitorId: null,
   },
   desktop: {
@@ -525,8 +603,18 @@ export const DEFAULT_SETTINGS: AppSettings = {
     activeId: 'neon-ocean',
     monitorId: null,
     fpsLimit: 30,
+    adaptiveQuality: true,
     pauseOnFullscreen: true,
     perScene: {},
+  },
+  theme: {
+    activePresetId: 'midnight-glass',
+    uiAccent: '#7c9dff',
+    uiAccent2: '#a78bfa',
+    uiSurface: '#0d111b',
+    uiBgBase: '#07090f',
+    catalogUrl: '',
+    favorites: ['midnight-glass', 'neon-tokyo'],
   },
   audio: {
     enabled: true,
