@@ -155,7 +155,19 @@ export function createFrameScheduler(opts: FrameSchedulerOptions): FrameSchedule
     }
 
     const waitMs = nextDeadline - now - timerToRafLatency;
-    if (waitMs > 4.5) {
+    const docHidden = typeof document !== 'undefined' && document.hidden;
+    const runDirectlyOnTimer = !pauseWhenHidden && docHidden;
+
+    if (runDirectlyOnTimer) {
+      // Chromium/WebView2 can suspend requestAnimationFrame inside an occluded WorkerW
+      // desktop window. When pauseWhenHidden is false (live wallpaper), step strictly
+      // on the deadline timer so animation stays alive without 240Hz polling.
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        if (disposed || !started || paused) return;
+        onRaf(nowFn());
+      }, Math.max(4, Math.floor(waitMs > 0 ? waitMs : interval)));
+    } else if (waitMs > 4.5) {
       timerId = window.setTimeout(() => {
         timerId = null;
         if (disposed || !started || paused || hidden) return;
@@ -187,7 +199,11 @@ export function createFrameScheduler(opts: FrameSchedulerOptions): FrameSchedule
     lastFrameTs = now;
 
     const r0 = nowFn();
-    opts.onFrame(now, dtSec);
+    try {
+      opts.onFrame(now, dtSec);
+    } catch (err) {
+      console.error('[frameScheduler] onFrame error:', err);
+    }
     const rMs = Math.max(0, nowFn() - r0);
 
     rendered++;

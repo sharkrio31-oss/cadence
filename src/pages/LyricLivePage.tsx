@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Eye, Monitor, Pause, Play, Sparkles, Square } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Activity, Eye, Monitor, Pause, Play, Sparkles, Square } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import type {
   LyricLiveModeId,
@@ -7,10 +7,17 @@ import type {
   LyricLiveSettings,
   WallpaperSceneId,
 } from '@/types';
+import { audioBus } from '@/services/audioBus';
 import { WALLPAPER_SCENES } from '@/features/wallpaper/registry';
 import { LYRIC_LIVE_MODES, MOOD_PROFILES } from '@/features/lyric-live/types';
 import { LyricLiveCanvas } from '@/features/lyric-live/LyricLiveCanvas';
 import { ColorField, SettingRow, SliderField, Toggle } from '@/components/ui';
+import {
+  computePlaybackPositionMs,
+  describeLyricsSyncMode,
+  findActiveLineIndex,
+} from '@/utils/lyricsSync';
+import { formatTimeMs } from '@/utils/format';
 
 const FONT_OPTIONS = [
   { label: 'Inter / Segoe UI Variable', value: 'Inter, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif' },
@@ -31,6 +38,43 @@ export const LyricLivePage: React.FC = () => {
   const ll = settings.lyricLive;
   const [forceDemo, setForceDemo] = useState(false);
   const [previewPaused, setPreviewPaused] = useState(false);
+  const [diag, setDiag] = useState({
+    posMs: 0,
+    audioActive: false,
+    audioSynthetic: false,
+    audioAgeMs: -1,
+    rms: 0,
+    bass: 0,
+    mid: 0,
+    high: 0,
+    beat: false,
+  });
+
+  // Throttled 350ms diagnostic sampler (never drives Canvas frames or causes 30–60Hz re-renders)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const a = audioBus.get();
+      const t = useAppStore.getState().playback.track;
+      setDiag({
+        posMs: computePlaybackPositionMs(t, Date.now()),
+        audioActive: a.active,
+        audioSynthetic: a.isSynthetic,
+        audioAgeMs: audioBus.getLastEventAgeMs(),
+        rms: a.rms,
+        bass: a.bass,
+        mid: a.mid,
+        high: a.high,
+        beat: a.beat || a.beatStrength > 0.45,
+      });
+    }, 350);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const lineCount = lyrics?.lines.length ?? 0;
+  const firstLineMs = lineCount > 0 ? lyrics!.lines[0].timeMs : null;
+  const lastLineMs = lineCount > 0 ? lyrics!.lines[lineCount - 1].timeMs : null;
+  const activeIdx = findActiveLineIndex(lyrics?.lines ?? [], diag.posMs, lyrics?.offsetMs ?? 0);
+  const activeText = activeIdx >= 0 && lyrics?.lines[activeIdx] ? lyrics.lines[activeIdx].text : '';
 
   const hasLiveSyncedLyrics = Boolean(
     playback.track &&
@@ -562,6 +606,125 @@ export const LyricLivePage: React.FC = () => {
               ariaLabel="Adaptive resolution"
             />
           </SettingRow>
+        </div>
+      </div>
+
+      {/* Live Pipeline Diagnostics */}
+      <div className="card" style={{ marginTop: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Activity size={15} color="var(--accent)" />
+            <span style={{ fontSize: 14, fontWeight: 650 }}>Pipeline Diagnostics</span>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <span className={`badge ${diag.audioActive ? 'success' : ''}`}>
+              Audio: {diag.audioActive ? (diag.audioSynthetic ? 'Synthetic Test' : 'WASAPI Loopback') : 'Inactive'}
+            </span>
+            <span className={`badge ${lyrics?.hasWordSync ? 'success' : lineCount > 0 ? 'accent' : ''}`}>
+              Lyrics: {describeLyricsSyncMode(lyrics)}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid-2" style={{ gap: 14, fontSize: 12.5 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ color: 'var(--text-secondary)', fontWeight: 600, fontSize: 11.5, textTransform: 'uppercase' }}>
+              Lyric Timeline &amp; Sync
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--text-muted)' }}>Parsed Lines</span>
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>{lineCount}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--text-muted)' }}>First / Last Timestamp</span>
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {firstLineMs !== null && lastLineMs !== null
+                  ? `${formatTimeMs(firstLineMs)} → ${formatTimeMs(lastLineMs)}`
+                  : '—'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--text-muted)' }}>Playback Position</span>
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {formatTimeMs(diag.posMs)} / {formatTimeMs(playback.track?.durationMs ?? 0)} ({playback.track?.status ?? 'none'})
+              </span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--text-muted)' }}>Active Index</span>
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {lineCount === 0 ? '—' : activeIdx >= 0 ? `${activeIdx + 1} / ${lineCount}` : 'Before line 1'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--text-muted)' }}>Source / Offset</span>
+              <span>{lyrics?.source ?? 'none'} · {(lyrics?.offsetMs ?? 0) >= 0 ? `+${lyrics?.offsetMs ?? 0}` : lyrics?.offsetMs}ms</span>
+            </div>
+            <div
+              style={{
+                marginTop: 2,
+                padding: '6px 9px',
+                borderRadius: 8,
+                background: 'rgba(255,255,255,0.035)',
+                border: '1px solid var(--border-subtle)',
+                color: activeText ? 'var(--text-primary)' : 'var(--text-muted)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+              title={activeText || 'No active lyric line'}
+            >
+              {activeText || (lineCount > 0 ? '(Waiting / instrumental gap)' : 'No synchronized lyrics loaded')}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ color: 'var(--text-secondary)', fontWeight: 600, fontSize: 11.5, textTransform: 'uppercase' }}>
+                Real-Time Audio Bus
+              </span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                {diag.audioAgeMs >= 0 ? `Updated ${Math.round(diag.audioAgeMs)}ms ago` : 'No frames yet'}
+              </span>
+            </div>
+            {[
+              { label: 'RMS', val: diag.rms, color: '#94a3b8' },
+              { label: 'Bass', val: diag.bass, color: '#f43f5e' },
+              { label: 'Mid', val: diag.mid, color: '#a78bfa' },
+              { label: 'High', val: diag.high, color: '#22d3ee' },
+            ].map((m) => (
+              <div key={m.label} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ width: 34, color: 'var(--text-muted)', fontSize: 11.5 }}>{m.label}</span>
+                <div style={{ flex: 1, height: 7, borderRadius: 99, background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      height: '100%',
+                      width: `${Math.min(100, Math.round(m.val * 100))}%`,
+                      background: m.color,
+                      transition: 'width 140ms linear',
+                    }}
+                  />
+                </div>
+                <span style={{ width: 34, textAlign: 'right', fontSize: 11, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}>
+                  {Math.round(m.val * 100)}%
+                </span>
+              </div>
+            ))}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+              <span
+                style={{
+                  width: 9,
+                  height: 9,
+                  borderRadius: 99,
+                  background: diag.beat ? '#fb7185' : 'rgba(255,255,255,0.18)',
+                  boxShadow: diag.beat ? '0 0 10px #fb7185' : 'none',
+                  transition: 'background 100ms ease',
+                }}
+              />
+              <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                {diag.beat ? 'Beat / onset detected' : 'Listening for beat onset'}
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     </div>

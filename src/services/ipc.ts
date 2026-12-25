@@ -242,6 +242,8 @@ export const ipc = {
       audioActive: false,
       osUptimeHintMs: 0,
     }),
+  diagLog: (tag: string, msg: string) =>
+    safeInvoke<void>('diag_log', { tag, msg }, undefined).catch(() => {}),
   backupSettings: (reason: string) =>
     safeInvoke<void>('backup_settings', { reason }, undefined),
 

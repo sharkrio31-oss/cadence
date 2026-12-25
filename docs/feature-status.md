@@ -1,6 +1,26 @@
-# Feature Implementation & Verification Status — Cadence 1.2.1
+# Feature Implementation & Verification Status — Cadence 1.2.2
 
 Verified on **Windows 10 Pro 22H2 (build 19045.6466)**, Intel i7-3770, 16 GB RAM, GTX 1660, 1920×1080 @ 240Hz (96 DPI / 100% scaling).
+
+## v1.2.2 Root Causes Fixed & Measured Results
+
+1. **Bug 1 — Lyrics stuck on one line (3 root causes fixed):**
+   - **Spotify GSMTC `LastUpdatedTime` bump bug**: Live WinRT probing proved `Spotify.exe` bumps `LastUpdatedTime` by ~4.5s without advancing `Position()`. Added monotonic `PositionTracker` in `src-tauri/src/services/media/mod.rs` so interpolation continues smoothly when `Position()` stalls, while snapping immediately on real ticks/seeks/pauses/track changes (`test_position_tracker_ignores_spotify_stale_last_updated_bump`).
+   - **Stale wrong-duration `notFound` cache pollution**: SQLite `lyrics_cache` confirmed 5 poisoned entries where Spotify updated `MediaProperties` before `TimelineProperties` (caching Track B's title with Track A's duration as `notFound`). Deferred lookup up to 900ms when duration equals the previous song's duration (or 0), added monotonic `lyrics_req_seq` cancellation in Rust, and cleaned those poisoned cache rows.
+   - **Frontend stale-lyrics guard**: `src/stores/appStore.ts` now clears old lyrics immediately on track change and ignores late `EVT_LYRICS_UPDATED` responses whose `trackKey` prefix does not match the active song.
+   - Added live **Pipeline Diagnostics** panel to the **LyricLive** tab (line count, first/last timestamps, interpolated position, active index/text, source/offset, audio bus age, live RMS/Bass/Mid/High meters, beat dot).
+
+2. **Bug 2 — Static / frozen Live Wallpaper (`WorkerW` occlusion freeze + low motion):**
+   - **Intermittent `0.00%` freeze confirmed on `v1.2.2` pre-fix (`task-747`)** caused by `pauseWhenHidden: true` / Chromium suspending `requestAnimationFrame` inside occluded `WorkerW` windows and uncaught `onFrame` exceptions halting scheduling.
+   - **Fixed**: Passed `pauseWhenHidden={false}` from `WallpaperWindow.tsx` (still pauses for fullscreen games via `fsPaused`), added deadline-timer direct stepping in `createFrameScheduler` when `!pauseWhenHidden && document.hidden` (zero 240Hz polling), and wrapped `onFrame` in `try/catch`.
+   - **WASAPI hardening**: Added 24-bit and 32-bit integer PCM decoding and gated ring-buffer decay behind 3 consecutive empty polls.
+   - **Visual richness**: Upgraded aurora clouds, flowing horizon ribbons, bokeh motes, faster bass/mid-reactive starfield, concentric beat rings, and blank-interlude pulsing dots.
+
+| Frame-to-Frame `WorkerW` Motion Diff (`1920×1080`, `constellation`) | `t0 → t3` | `t3 → t6` | `t0 → t6` |
+|---|---:|---:|---:|
+| `v1.2.1` (`task-702`) | `82.11%` (fade-in) | **`1.15%` (`avg=3.22`)** | `93.83%` |
+| `v1.2.2` pre-anti-freeze (`task-747`) | **`0.00%` (frozen)** | **`0.00%` (frozen)** | **`0.00%` (frozen)** |
+| **`v1.2.2` final (`task-771`)** | **`45.42%` (`avg=13.05`)** | **`64.41%` (`avg=14.14`)** | **`67.00%` (`avg=19.00`)** |
 
 ## Performance Progression
 
@@ -24,7 +44,7 @@ See full benchmark matrix and WebView2 GPU details in [performance.md](performan
 | Floating Island | **PASS (Screenshot Verified)** | `v11_1_Cadence_Island.png` verified crisp rounded capsule at `(825,10)` → resized to `(827,10,266x66)` with clean shadow margin and balanced icon padding; supports 4 materials (`glass`, `frosted`, `solid`, `album-tint`) |
 | Desktop Overlay (`set_desktop_overlay`) | **PASS (Window Verified)** | `Vis=True` at `Rect=(0,0,1920x1080)` with real user settings |
 | Beat Glow (`set_beat_glow_windows`) | **PASS (Window Verified)** | `Vis=True` at `Rect=(0,0,1920x1080)` |
-| LyricLive Unified Music Wallpaper (`1.2.1`) | **PASS (WorkerW + Screenshot Verified; Spotify Word-Sync Pending)** | `lyricLive.enabled=true` alone (with `wallpaper.enabled=false`) spawned single `Cadence Live Wallpaper` HWND (`0x44043A`) embedded under `WorkerW` (`0x203F0`) at `1920×1080` with **no** extra floating lyric window. Verified dark obsidian contrast clamping, beat ring, stars, non-duplicated truncated track caption, and `LyricLive` sidebar tab via `PrintWindow`. Automated tests: 7/7 LyricLive Vitest tests (20/20 total frontend + 12/12 Rust). **Not yet tested live with active Spotify playback** (Spotify was not running; active GSMTC session was paused Brave video with no lyrics), so live word-synced transitions and visual inspection of all 8 modes (`Constellation`, `Flow`, `Kinetic`, `Particle`, `Spiral`, `Ink`, `Horizon`, `Orbit`) with real song audio/lyrics remain pending interactive verification |
+| LyricLive Unified Music Wallpaper (`1.2.2`) | **PASS (Synthetic Tests + `WorkerW` Motion Verified; Active Spotify Playback Pending)** | `23/23` Vitest (including 10 LyricLive engine tests: multi-line timeline, forward/backward seeking, pause freeze, live audio/beat response, all 8 modes with & without lyrics) + `13/13` Rust lib tests (including `PositionTracker`). Live `WorkerW` `PrintWindow` probe (`task-771`, synthetic audio + paused Spotify `Lucky` with 57 cached lines) verified **`64.41%` steady-state 3s pixel motion** (`t3→t6`), concentric expanding beat rings, drifting bokeh/starfield, and flowing ribbons. **Honestly unverified live**: Spotify remained **paused** during automated testing, so end-to-end line advancement during *actively playing* Spotify audio, real WASAPI Spotify onset response, and live screenshots of all 8 modes remain for interactive verification |
 | Live Wallpaper (`WorkerW`) | **PASS (WorkerW Verified in v1.0 & v1.2.1)** | Verified embedded under `WorkerW` behind `SHELLDLL_DefView` (`0x5006C0`/`0x44043A` under `0x203F0`) |
 | Theme Ecosystem (`.cadencetheme`) | **PASS (Unit Tests + UI Built)** | Schema v1 ZIP validation, HTTPS-only, path-traversal/script/SVG block, CRC32 + SHA-256 verification, atomic staging/upgrade, export/import, configurable HTTPS catalog URL, honest Needle links (3/3 Rust tests pass) |
 | 12 Original Theme Presets | **PASS (Unit Tests + UI Built)** | Midnight Glass, Neon Tokyo, Aurora Drift, Cyberpunk Rain, Deep Ocean, Velvet Purple, Minimal Monochrome, Liquid Chrome, Cosmic Dust, Sakura Night, Frostbite, Analog Vinyl (2/2 Vitest preset tests pass) |

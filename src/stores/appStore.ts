@@ -119,14 +119,107 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   init: async (isMainWindow) => {
     const unlisteners: Array<() => void> = [];
+    const vTag = (window as any).__CADENCE_VIEW__ || 'main';
+    let audioRxCount = 0;
+    let audioRxLastLog = performance.now();
+    let audioRxPeakRms = 0;
+
+    // Register ALL Tauri event listeners FIRST so no events are missed while
+    // secondary WebView2 windows boot or async commands resolve.
+    unlisteners.push(
+      await ipc.listen<PlaybackState>(EVT.PLAYBACK_STATE, (pb) => {
+        const prevTrack = get().playback.track;
+        const nextTrack = pb.track;
+        const prevMeta = prevTrack
+          ? `${prevTrack.title.trim().toLowerCase()}|${prevTrack.artist.trim().toLowerCase()}`
+          : '';
+        const nextMeta = nextTrack
+          ? `${nextTrack.title.trim().toLowerCase()}|${nextTrack.artist.trim().toLowerCase()}`
+          : '';
+        ipc.diagLog(
+          `EVT_PB:${vTag}`,
+          `title='${nextTrack?.title ?? ''}' status=${nextTrack?.status ?? 'none'} pos=${nextTrack?.positionMs ?? 0} lu=${nextTrack?.positionUpdatedAtMs ?? 0} dur=${nextTrack?.durationMs ?? 0} metaChanged=${prevMeta !== nextMeta}`,
+        );
+        if (prevMeta !== nextMeta) {
+          set({ playback: pb, lyrics: null });
+        } else {
+          set({ playback: pb });
+        }
+      }),
+    );
+    unlisteners.push(
+      await ipc.listen<LyricsResult>(EVT.LYRICS_UPDATED, (lyrics) => {
+        const curTrack = get().playback.track;
+        if (curTrack && lyrics.trackKey) {
+          const curPrefix = `${curTrack.title.trim().toLowerCase()}|${curTrack.artist.trim().toLowerCase()}|`;
+          if (!lyrics.trackKey.startsWith(curPrefix)) {
+            ipc.diagLog(`EVT_LYR_DROP:${vTag}`, `key='${lyrics.trackKey}' cur='${curPrefix}'`);
+            return;
+          }
+        }
+        ipc.diagLog(
+          `EVT_LYR:${vTag}`,
+          `key='${lyrics.trackKey}' status=${lyrics.status} src=${lyrics.source} lines=${lyrics.lines.length} first=${lyrics.lines[0]?.timeMs ?? -1} last=${lyrics.lines[lyrics.lines.length - 1]?.timeMs ?? -1}`,
+        );
+        set({ lyrics });
+      }),
+    );
+    unlisteners.push(
+      await ipc.listen<AudioFrame>(EVT.AUDIO_FRAME, (audio) => {
+        audioBus.push(audio);
+        audioRxCount++;
+        if (audio.rms > audioRxPeakRms) audioRxPeakRms = audio.rms;
+        const now = performance.now();
+        if (now - audioRxLastLog >= 1000) {
+          ipc.diagLog(
+            `EVT_AUD:${vTag}`,
+            `rx/s=${audioRxCount} active=${audio.active} synth=${audio.isSynthetic} peakRms=${audioRxPeakRms.toFixed(3)} last=(${audio.rms.toFixed(3)},${audio.bass.toFixed(3)},${audio.mid.toFixed(3)},${audio.high.toFixed(3)}) err=${audio.error ?? 'none'}`,
+          );
+          audioRxCount = 0;
+          audioRxPeakRms = 0;
+          audioRxLastLog = now;
+        }
+      }),
+    );
+    unlisteners.push(
+      await ipc.listen<AppSettings>(EVT.SETTINGS_CHANGED, (incoming) => {
+        const merged = deepMerge(DEFAULT_SETTINGS, incoming);
+        applyThemeCssVars(merged.theme);
+        set({ settings: merged });
+      }),
+    );
+    unlisteners.push(
+      await ipc.listen<KeyboardTickEvent>(EVT.KEYBOARD_TICK, (tick) => {
+        set({ keyboardStats: tick });
+        if (isMainWindow) {
+          const { keyboard } = get().settings;
+          if (keyboard.enabled && keyboard.soundProfile !== 'off') {
+            soundSynth.play(keyboard.soundProfile, keyboard.soundVolume);
+          }
+        }
+      }),
+    );
+    if (isMainWindow) {
+      unlisteners.push(
+        await ipc.listen<void>(EVT.DIARY_UPDATED, () => {
+          get().refreshDiary();
+        }),
+      );
+    }
 
     try {
-      const [storedSettings, pb, caps, mons] = await Promise.all([
+      const [storedSettings, pb, caps, mons, initialAudio] = await Promise.all([
         ipc.getSettings(),
         ipc.getPlaybackState(),
         ipc.getCapabilities(),
         ipc.listMonitors(),
+        ipc.getAudioFrame(),
       ]);
+
+      // Seed audioBus immediately so secondary windows never sit at `aud=OFF age=-1ms`
+      if (initialAudio) {
+        audioBus.push(initialAudio);
+      }
 
       const merged = storedSettings
         ? deepMerge(DEFAULT_SETTINGS, storedSettings as Partial<AppSettings>)
@@ -156,8 +249,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ipc
           .getLyrics(pb.track.title, pb.track.artist, pb.track.album, pb.track.durationMs, false)
           .then((res) => set({ lyrics: res }))
-          .catch(() => {});
+          .catch((e) => {
+            ipc.diagLog(`LYRICS_INIT_ERR:${vTag}`, String(e));
+          });
       }
+
+      // Every window that can render wallpaper needs customWallpapers hydrated!
+      if (isMainWindow || vTag === 'wallpaper') {
+        get().refreshGallery();
+      }
+      ipc.diagLog(
+        `STORE_INIT:${vTag}`,
+        `wpEnabled=${merged.wallpaper.enabled} wpId=${merged.wallpaper.activeId} llEnabled=${merged.lyricLive.enabled} llMode=${merged.lyricLive.mode} track='${pb.track?.title ?? ''}' status=${pb.track?.status ?? 'none'} pos=${pb.track?.positionMs ?? 0}`,
+      );
 
       if (isMainWindow) {
         // Sync auxiliary windows & services only from main window coordinator
@@ -167,56 +271,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
         if (merged.desktop.taskbarMode !== 'default') {
           ipc.setTaskbarAppearance(merged.desktop.taskbarMode).catch(() => {});
         }
-        get().refreshGallery();
         get().refreshDiary();
         if (merged.weather.enabled) {
           get().refreshWeather(false);
         }
       }
-    } catch {
+    } catch (e) {
+      ipc.diagLog(`STORE_INIT_ERR:${vTag}`, String(e));
       set({ initialized: true });
-    }
-
-    unlisteners.push(
-      await ipc.listen<PlaybackState>(EVT.PLAYBACK_STATE, (pb) => {
-        set({ playback: pb });
-      }),
-    );
-    unlisteners.push(
-      await ipc.listen<LyricsResult>(EVT.LYRICS_UPDATED, (lyrics) => {
-        set({ lyrics });
-      }),
-    );
-    unlisteners.push(
-      await ipc.listen<AudioFrame>(EVT.AUDIO_FRAME, (audio) => {
-        // Push directly to non-reactive audioBus to prevent 30 Hz React re-renders!
-        audioBus.push(audio);
-      }),
-    );
-    unlisteners.push(
-      await ipc.listen<AppSettings>(EVT.SETTINGS_CHANGED, (incoming) => {
-        const merged = deepMerge(DEFAULT_SETTINGS, incoming);
-        applyThemeCssVars(merged.theme);
-        set({ settings: merged });
-      }),
-    );
-    unlisteners.push(
-      await ipc.listen<KeyboardTickEvent>(EVT.KEYBOARD_TICK, (tick) => {
-        set({ keyboardStats: tick });
-        if (isMainWindow) {
-          const { keyboard } = get().settings;
-          if (keyboard.enabled && keyboard.soundProfile !== 'off') {
-            soundSynth.play(keyboard.soundProfile, keyboard.soundVolume);
-          }
-        }
-      }),
-    );
-    if (isMainWindow) {
-      unlisteners.push(
-        await ipc.listen<void>(EVT.DIARY_UPDATED, () => {
-          get().refreshDiary();
-        }),
-      );
     }
 
     return () => {

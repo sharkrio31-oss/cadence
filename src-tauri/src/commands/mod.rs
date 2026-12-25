@@ -99,8 +99,27 @@ pub async fn get_lyrics(
         .lyrics
         .get_lyrics(&title, &artist, &album, duration_ms, force_refresh)
         .await;
+    crate::services::diagnostics::diag_append(
+        "CMD_GET_LYRICS",
+        &format!(
+            "title='{}' artist='{}' dur={}ms force={} -> key='{}' status={:?} lines={} word_sync={}",
+            title,
+            artist,
+            duration_ms,
+            force_refresh,
+            res.track_key,
+            res.status,
+            res.lines.len(),
+            res.has_word_sync
+        ),
+    );
     let _ = app.emit(EVT_LYRICS_UPDATED, &res);
     Ok(res)
+}
+
+#[tauri::command]
+pub fn diag_log(tag: String, msg: String) {
+    crate::services::diagnostics::diag_append(&tag, &msg);
 }
 
 #[tauri::command]

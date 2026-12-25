@@ -75,6 +75,20 @@ export interface LyricLiveRenderInput {
   previewDemo: boolean;
 }
 
+export interface LyricLiveTelemetry {
+  framesRendered: number;
+  simTimeSec: number;
+  posMs: number;
+  lineCount: number;
+  activeLineIdx: number;
+  activeLineText: string;
+  beatCount: number;
+  rms: number;
+  bass: number;
+  mid: number;
+  high: number;
+}
+
 export const DEMO_LYRIC_LINES: LyricLine[] = [
   {
     index: 0,
@@ -170,6 +184,26 @@ export class LyricLiveEngine {
   private sHigh = 0;
   private sBeat = 0;
   private beatCooldown = 0;
+  private framesRendered = 0;
+  private beatCount = 0;
+  private ambientRingTimer = 0;
+  private telemetry: LyricLiveTelemetry = {
+    framesRendered: 0,
+    simTimeSec: 2.5,
+    posMs: 0,
+    lineCount: 0,
+    activeLineIdx: -1,
+    activeLineText: '',
+    beatCount: 0,
+    rms: 0,
+    bass: 0,
+    mid: 0,
+    high: 0,
+  };
+
+  getTelemetry(): LyricLiveTelemetry {
+    return this.telemetry;
+  }
 
   // Transition state
   private lastTrackId = '';
@@ -198,9 +232,9 @@ export class LyricLiveEngine {
     this.stars = Array.from({ length: MAX_STARS }, () => ({
       x: Math.random(),
       y: Math.random(),
-      vx: (Math.random() - 0.5) * 0.012,
-      vy: (Math.random() - 0.5) * 0.012,
-      r: 0.7 + Math.random() * 2.1,
+      vx: (Math.random() - 0.5) * 0.042 + (Math.random() > 0.5 ? 0.008 : -0.008),
+      vy: (Math.random() - 0.5) * 0.028 - 0.008,
+      r: 0.9 + Math.random() * 2.8,
       phase: Math.random() * Math.PI * 2,
       kind: Math.floor(Math.random() * 3),
     }));
@@ -327,9 +361,9 @@ export class LyricLiveEngine {
     }
   }
 
-  private emitRing(maxR: number, mix = 0) {
+  private emitRing(maxR: number, mix = 0, alpha = 0.68) {
     if (this.rings.length >= MAX_RINGS) this.rings.shift();
-    this.rings.push({ r: maxR * 0.06, maxR, alpha: 0.42, mix });
+    this.rings.push({ r: maxR * 0.05, maxR, alpha, mix });
   }
 
   render(ctx: CanvasRenderingContext2D, w: number, h: number, dtSec: number, input: LyricLiveRenderInput) {
@@ -385,29 +419,48 @@ export class LyricLiveEngine {
     this.sBeat += (rawBeat - this.sBeat) * (rawBeat > this.sBeat ? 1 - Math.exp(-dt / 0.03) : 1 - Math.exp(-dt / 0.16));
 
     const mood = resolveMoodScalar(settings.moodProfile, this.sRms, this.sBass, this.sHigh);
-    const speedFactor = (reducedMotion ? 0.25 : isPlaying ? 1.0 : 0.34) * mood.speedMult;
+    const speedFactor = (reducedMotion ? 0.25 : isPlaying ? 1.15 : 0.68) * mood.speedMult;
     this.simTime += dt * speedFactor * settings.wordTransitionSpeed;
+    this.framesRendered += 1;
 
-    // Beat impulse rings & ink blooms (derived from real audio when active, never random fake beats)
+    // Beat impulse rings & ink blooms (derived from real audio when active; gentle idle breath only when silent)
     this.beatCooldown = Math.max(0, this.beatCooldown - dt);
-    const strongBeat = (audio.active ? audio.beat : false) || (this.sBeat > 0.52 && this.beatCooldown <= 0);
+    const realAudioFlowing = audio.active && (audio.rms > 0.01 || audio.bass > 0.01 || audio.beat);
+    const strongBeat = realAudioFlowing
+      ? audio.beat || (this.sBeat > 0.46 && this.beatCooldown <= 0)
+      : previewDemo && this.sBeat > 0.42 && this.beatCooldown <= 0;
     if (strongBeat && this.beatCooldown <= 0 && !reducedMotion) {
-      this.beatCooldown = 0.26;
-      this.emitRing(Math.min(w, h) * 0.58, Math.random() > 0.5 ? 0 : 1);
+      this.beatCooldown = 0.24;
+      this.beatCount += 1;
+      const diagR = Math.hypot(w, h) * 0.46;
+      this.emitRing(diagR, this.beatCount % 2, 0.72);
+      if (this.sBass > 0.45) {
+        this.emitRing(diagR * 0.72, (this.beatCount + 1) % 2, 0.46);
+      }
       if (settings.mode === 'ink') {
         if (this.inkBlobs.length >= MAX_INK_BLOBS) this.inkBlobs.shift();
         this.inkBlobs.push({
-          x: 0.2 + Math.random() * 0.6,
-          y: 0.22 + Math.random() * 0.56,
-          r: 0.03,
-          maxR: 0.32 + Math.random() * 0.14,
-          alpha: 0.28,
+          x: 0.16 + Math.random() * 0.68,
+          y: 0.18 + Math.random() * 0.64,
+          r: 0.04,
+          maxR: 0.34 + Math.random() * 0.16,
+          alpha: 0.36,
           mix: Math.floor(Math.random() * 3),
           phase: this.simTime,
         });
       }
-      if (settings.mode === 'constellation' || settings.mode === 'particle' || settings.mode === 'kinetic') {
-        this.emitSparks(w * 0.5, h * (settings.positionY / 100), Math.round(10 * settings.particleDensity), 0.7 + this.sBass * 0.6);
+      this.emitSparks(
+        w * (0.35 + Math.random() * 0.3),
+        h * (settings.positionY / 100),
+        Math.round(14 * settings.particleDensity),
+        0.85 + this.sBass * 0.85,
+      );
+    } else if (!realAudioFlowing && !reducedMotion) {
+      // Calm visual breathing ripple when paused/silent so canvas clearly remains alive (never counted as audio beats)
+      this.ambientRingTimer += dt;
+      if (this.ambientRingTimer >= 2.8) {
+        this.ambientRingTimer = 0;
+        this.emitRing(Math.min(w, h) * 0.48, 0, 0.28);
       }
     }
 
@@ -419,22 +472,36 @@ export class LyricLiveEngine {
       : computePlaybackPositionMs(track, nowMs);
     const offsetMs = useDemo ? 0 : (lyrics?.offsetMs ?? 0);
     const activeIdx = findActiveLineIndex(lines, posMs, offsetMs);
-    const safeIdx = activeIdx >= 0 ? activeIdx : 0;
-    const activeLine = lines.length > 0 ? lines[safeIdx] : undefined;
+    const safeIdx = activeIdx >= 0 ? activeIdx : -1;
+    const activeLine = safeIdx >= 0 ? lines[safeIdx] : undefined;
     const lineProgress = computeLineProgress(activeLine, posMs, offsetMs, 3600);
     const wordIdx = activeLine ? findActiveWordIndex(activeLine, posMs, offsetMs) : -1;
 
+    this.telemetry = {
+      framesRendered: this.framesRendered,
+      simTimeSec: this.simTime,
+      posMs,
+      lineCount: lines.length,
+      activeLineIdx: safeIdx,
+      activeLineText: activeLine?.text ?? '',
+      beatCount: this.beatCount,
+      rms: this.sRms,
+      bass: this.sBass,
+      mid: this.sMid,
+      high: this.sHigh,
+    };
+
     if (safeIdx !== this.lastLineIdx) {
-      this.prevLineText = lines[this.lastLineIdx]?.text ?? '';
+      this.prevLineText = this.lastLineIdx >= 0 ? (lines[this.lastLineIdx]?.text ?? '') : '';
       this.lastLineIdx = safeIdx;
       this.lineEnterAge = 0;
-      if (settings.mode === 'particle' && activeLine) {
+      if (settings.mode === 'particle' && activeLine && activeLine.text.trim()) {
         // Scatter old bound particles outward gently before reforming into new line
         for (let i = 0; i < Math.min(MAX_GLYPH_PARTICLES, Math.floor(420 * settings.particleDensity)); i++) {
           const p = this.glyphParticles[i];
           const a = Math.random() * Math.PI * 2;
-          p.vx += Math.cos(a) * (60 + this.sBass * 120);
-          p.vy += Math.sin(a) * (60 + this.sBass * 120);
+          p.vx += Math.cos(a) * (80 + this.sBass * 140);
+          p.vy += Math.sin(a) * (80 + this.sBass * 140);
         }
       }
     }
@@ -509,9 +576,21 @@ export class LyricLiveEngine {
     // 4. Shared High-Frequency Sparks Overlay
     this.updateAndDrawSparks(ctx, dt, pal);
 
-    // 5. Fallback message only when no track or instrumental
-    if (!activeLine && !useDemo) {
-      this.renderAmbientFallbackText(ctx, w, h, track, lyrics, pal, settings);
+    // 5. Fallback / ambient visual during blank timed gaps or missing lyrics
+    if ((!activeLine || !activeLine.text.trim()) && !useDemo) {
+      if (activeLine && lines.length > 0) {
+        // Blank instrumental gap between timed lyrics: draw subtle pulsing trio of dots
+        const cy = h * (settings.positionY / 100);
+        for (let di = -1; di <= 1; di++) {
+          const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(this.simTime * 4.2 + di * 0.9));
+          ctx.fillStyle = rgbCss(di === 0 ? pal.accent : pal.secondary, pulse * (0.6 + this.sBass * 0.4));
+          ctx.beginPath();
+          ctx.arc(w * 0.5 + di * 22, cy, 4 + this.sBass * 3.5 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        this.renderAmbientFallbackText(ctx, w, h, track, lyrics, pal, settings);
+      }
     }
 
     // 6. Optional subtle track caption at lower corner
@@ -606,31 +685,62 @@ export class LyricLiveEngine {
     ctx.fillRect(0, 0, w, h);
 
     const ei = settings.environmentalIntensity * glowMult;
+    const t = this.simTime;
+
+    // Vivid sweeping aurora nebula clouds that unmistakably move & breathe with bass/mids
     const g1 = ctx.createRadialGradient(
-      w * (0.28 + Math.sin(this.simTime * 0.14) * 0.08),
-      h * (0.34 + Math.cos(this.simTime * 0.12) * 0.07),
+      w * (0.30 + Math.sin(t * 0.42) * 0.22),
+      h * (0.34 + Math.cos(t * 0.34) * 0.16),
       0,
-      w * 0.32,
-      h * 0.36,
-      Math.max(w, h) * (0.58 + this.sBass * 0.08),
+      w * (0.30 + Math.sin(t * 0.42) * 0.22),
+      h * (0.34 + Math.cos(t * 0.34) * 0.16),
+      Math.max(w, h) * (0.52 + this.sBass * 0.18),
     );
-    g1.addColorStop(0, rgbCss(pal.primary, Math.min(0.45, 0.24 * ei + this.sBass * 0.1)));
-    g1.addColorStop(1, rgbCss(pal.bg, 0));
+    g1.addColorStop(0, rgbCss(pal.primary, Math.min(0.62, 0.30 * ei + this.sBass * 0.22)));
+    g1.addColorStop(0.55, rgbCss(pal.primary, Math.min(0.28, 0.12 * ei + this.sBass * 0.08)));
+    g1.addColorStop(1, rgbCss(deepBg, 0));
     ctx.fillStyle = g1;
     ctx.fillRect(0, 0, w, h);
 
     const g2 = ctx.createRadialGradient(
-      w * (0.76 + Math.cos(this.simTime * 0.11) * 0.08),
-      h * (0.68 + Math.sin(this.simTime * 0.13) * 0.06),
+      w * (0.72 + Math.cos(t * 0.36) * 0.24),
+      h * (0.64 + Math.sin(t * 0.44) * 0.18),
       0,
-      w * 0.74,
-      h * 0.66,
-      Math.max(w, h) * (0.52 + this.sMid * 0.07),
+      w * (0.72 + Math.cos(t * 0.36) * 0.24),
+      h * (0.64 + Math.sin(t * 0.44) * 0.18),
+      Math.max(w, h) * (0.48 + this.sMid * 0.16),
     );
-    g2.addColorStop(0, rgbCss(pal.accent, Math.min(0.42, 0.2 * ei + this.sMid * 0.08)));
-    g2.addColorStop(1, rgbCss(pal.bg, 0));
+    g2.addColorStop(0, rgbCss(pal.accent, Math.min(0.58, 0.26 * ei + this.sMid * 0.18)));
+    g2.addColorStop(0.5, rgbCss(pal.secondary, Math.min(0.22, 0.09 * ei + this.sHigh * 0.08)));
+    g2.addColorStop(1, rgbCss(deepBg, 0));
     ctx.fillStyle = g2;
     ctx.fillRect(0, 0, w, h);
+
+    // Subtle flowing ambient horizon ribbons so even lyric-free states feel cinematic & alive
+    if (settings.mode !== 'flow' && settings.mode !== 'horizon') {
+      ctx.save();
+      ctx.lineWidth = 1.4 + this.sBass * 1.4;
+      for (let ri = 0; ri < 2; ri++) {
+        ctx.beginPath();
+        const baseY = h * (ri === 0 ? 0.28 : 0.74);
+        const amp = (16 + this.sBass * 34 + this.sMid * 18) * ei;
+        for (let x = 0; x <= w; x += 48) {
+          const nx = x / Math.max(1, w);
+          const y =
+            baseY +
+            Math.sin(nx * Math.PI * 3.2 + t * (0.9 + ri * 0.3) + ri * 2.1) * amp +
+            Math.cos(nx * Math.PI * 5.0 - t * 0.65) * amp * 0.35;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = rgbCss(
+          ri === 0 ? pal.secondary : pal.accent,
+          Math.min(0.32, 0.09 * ei + this.sBass * 0.14),
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   private drawStarfield(
@@ -642,20 +752,31 @@ export class LyricLiveEngine {
     density: number,
     high: number,
   ) {
-    const count = Math.min(MAX_STARS, Math.floor(110 * density));
+    const count = Math.min(MAX_STARS, Math.floor(135 * density));
+    const speedBoost = 1 + this.sBass * 3.2 + this.sMid * 1.1;
     for (let i = 0; i < count; i++) {
       const s = this.stars[i];
-      s.x += s.vx * dt * (1 + this.sBass * 1.6);
-      s.y += s.vy * dt * (1 + this.sBass * 1.6);
-      if (s.x < 0) s.x = 1;
-      if (s.x > 1) s.x = 0;
-      if (s.y < 0) s.y = 1;
-      if (s.y > 1) s.y = 0;
-      const tw = 0.42 + 0.45 * Math.sin(this.simTime * 2.2 + s.phase) + high * 0.35;
+      s.x += s.vx * dt * speedBoost;
+      s.y += s.vy * dt * speedBoost;
+      if (s.x < 0) s.x += 1;
+      if (s.x > 1) s.x -= 1;
+      if (s.y < 0) s.y += 1;
+      if (s.y > 1) s.y -= 1;
+      const tw = 0.38 + 0.5 * (0.5 + 0.5 * Math.sin(this.simTime * 3.1 + s.phase)) + high * 0.45;
       const col = s.kind === 0 ? pal.text : s.kind === 1 ? pal.secondary : pal.accent;
-      ctx.fillStyle = rgbCss(col, Math.min(0.95, tw));
+      const sx = s.x * w;
+      const sy = s.y * h;
+      const sr = s.r * (1 + high * 0.65 + this.sBass * 0.18);
+      if (i % 7 === 0) {
+        // Soft bokeh mote glow for richer depth
+        ctx.fillStyle = rgbCss(col, Math.min(0.28, tw * 0.25));
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr * 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = rgbCss(col, Math.min(0.98, tw));
       ctx.beginPath();
-      ctx.arc(s.x * w, s.y * h, s.r * (1 + high * 0.45), 0, Math.PI * 2);
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -672,16 +793,16 @@ export class LyricLiveEngine {
     const cy = h * 0.5;
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const rg = this.rings[i];
-      rg.r += dt * (220 + this.sBass * 180);
-      rg.alpha -= dt * 0.55;
+      rg.r += dt * (290 + this.sBass * 280);
+      rg.alpha -= dt * 0.48;
       if (rg.alpha <= 0 || rg.r > rg.maxR) {
         this.rings.splice(i, 1);
         continue;
       }
       ctx.beginPath();
       ctx.arc(cx, cy, rg.r, 0, Math.PI * 2);
-      ctx.strokeStyle = rgbCss(rg.mix === 0 ? pal.accent : pal.secondary, rg.alpha * 0.5 * intensity);
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = rgbCss(rg.mix === 0 ? pal.accent : pal.secondary, Math.min(0.85, rg.alpha * 0.78 * intensity));
+      ctx.lineWidth = 2.0 + this.sBass * 1.6;
       ctx.stroke();
     }
   }

@@ -351,11 +351,45 @@ mod win_wallpaper {
     }
 
     pub fn is_fullscreen_active() -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+        };
         unsafe {
-            if let Ok(state) = SHQueryUserNotificationState() {
-                return state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_BUSY;
+            let Ok(state) = SHQueryUserNotificationState() else {
+                return false;
+            };
+            // Only genuine exclusive D3D fullscreen games should pause the live wallpaper.
+            // QUNS_BUSY fires falsely for normal desktops, maximized apps, and Cadence's
+            // own 1920x1080 transparent overlay windows!
+            if state != QUNS_RUNNING_D3D_FULL_SCREEN {
+                return false;
             }
-            false
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            let mut fg_pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            if fg_pid == std::process::id() {
+                return false;
+            }
+            let mut cls_buf = [0u16; 64];
+            let len = GetClassNameW(fg, &mut cls_buf) as usize;
+            let cls = String::from_utf16_lossy(&cls_buf[..len]);
+            if cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" {
+                return false;
+            }
+            let mut r = RECT::default();
+            if GetWindowRect(fg, &mut r).is_ok() {
+                let w = r.right - r.left;
+                let h = r.bottom - r.top;
+                let sw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+                let sh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+                if w < 640 || h < 480 || (sw > 0 && sh > 0 && w < 640) {
+                    return false;
+                }
+            }
+            true
         }
     }
 }

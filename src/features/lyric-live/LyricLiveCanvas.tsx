@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { LyricLiveSettings, LyricsResult, Track } from '@/types';
 import { audioBus } from '@/services/audioBus';
+import { ipc } from '@/services/ipc';
 import { perfMonitor } from '@/services/perfMonitor';
 import { createFrameScheduler, type FrameScheduler } from '@/utils/frameScheduler';
 import { LyricLiveEngine } from './engine';
@@ -12,6 +13,7 @@ interface LyricLiveCanvasProps {
   reducedMotion?: boolean;
   paused?: boolean;
   previewDemo?: boolean;
+  pauseWhenHidden?: boolean;
   perfId?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -29,6 +31,7 @@ export const LyricLiveCanvas: React.FC<LyricLiveCanvasProps> = ({
   reducedMotion = false,
   paused = false,
   previewDemo = false,
+  pauseWhenHidden = true,
   perfId = 'lyric-live',
   className,
   style,
@@ -86,7 +89,7 @@ export const LyricLiveCanvas: React.FC<LyricLiveCanvasProps> = ({
     const unregister = perfMonitor.registerLoop(perfId);
     const sched = createFrameScheduler({
       targetFps: dataRef.current.reducedMotion ? 12 : dataRef.current.settings.fpsLimit,
-      pauseWhenHidden: true,
+      pauseWhenHidden,
       statsIntervalMs: 1000,
       onFrame: (_ts, dtSec) => {
         const d = dataRef.current;
@@ -111,6 +114,13 @@ export const LyricLiveCanvas: React.FC<LyricLiveCanvasProps> = ({
             qualityScale = qualityScale < 0.85 ? 0.85 : 1.0;
             applySize();
           }
+        }
+        const tel = engine.getTelemetry();
+        if (perfId === 'desktop-lyric-live') {
+          ipc.diagLog(
+            'LL_TICK',
+            `mode=${d.settings.mode} hidden=${document.hidden} vis=${document.visibilityState} frames=${tel.framesRendered} fps=${st.actualFps} raf/s=${st.rafCallbacksPerSec} renderMs=${st.avgRenderMs} paused=${d.paused} audAge=${Math.round(audioBus.getLastEventAgeMs())}ms rms=${tel.rms.toFixed(3)} bass=${tel.bass.toFixed(3)} mid=${tel.mid.toFixed(3)} high=${tel.high.toFixed(3)} beats=${tel.beatCount} pos=${Math.round(tel.posMs)} lines=${tel.lineCount} idx=${tel.activeLineIdx} text='${tel.activeLineText.slice(0, 32)}'`,
+          );
         }
         perfMonitor.recordScene({
           id: perfId,
@@ -144,7 +154,7 @@ export const LyricLiveCanvas: React.FC<LyricLiveCanvasProps> = ({
       ro.disconnect();
       unregister();
     };
-  }, [perfId]);
+  }, [perfId, pauseWhenHidden]);
 
   return (
     <canvas

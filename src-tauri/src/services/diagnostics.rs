@@ -1,4 +1,38 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+
+use chrono::Local;
+use once_cell::sync::Lazy;
+use parking_lot::Mutex;
+
 use crate::models::{AudioFrame, ProcessDiagnostics};
+
+static DIAG_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+pub fn diag_log_path() -> PathBuf {
+    let dir = directories::ProjectDirs::from("com", "cadence", "Cadence")
+        .map(|d| d.data_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let _ = fs::create_dir_all(&dir);
+    dir.join("diag_trace.log")
+}
+
+/// Appends a timestamped runtime trace line to `%LOCALAPPDATA%/cadence/Cadence/data/diag_trace.log`.
+/// Auto-truncates if > 2 MiB so diagnostics never consume significant disk space.
+pub fn diag_append(tag: &str, msg: &str) {
+    let _g = DIAG_LOCK.lock();
+    let path = diag_log_path();
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > 2 * 1024 * 1024 {
+            let _ = fs::write(&path, b"--- rotated ---\n");
+        }
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+        let ts = Local::now().format("%H:%M:%S%.3f");
+        let _ = writeln!(f, "[{ts}] [{tag}] {msg}");
+    }
+}
 
 pub fn collect_diagnostics(window_labels: Vec<String>, audio: &AudioFrame) -> ProcessDiagnostics {
     let (mem_mb, cpu_ms) = query_process_stats();

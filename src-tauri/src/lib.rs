@@ -109,6 +109,7 @@ pub fn run() {
             commands::export_diary_json,
             commands::get_data_dir,
             commands::get_process_diagnostics,
+            commands::diag_log,
             commands::backup_settings,
             commands::list_installed_themes,
             commands::install_theme_file,
@@ -202,6 +203,7 @@ pub fn run() {
                 .build(app)?;
 
             // Start native event-driven media detection & WASAPI loopback analysis
+            services::diagnostics::diag_append("APP", "Cadence v1.2.2 starting services");
             media.start(handle.clone());
             audio.start(handle.clone());
 

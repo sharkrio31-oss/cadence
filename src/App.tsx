@@ -60,6 +60,16 @@ export const App: React.FC = () => {
   const track = useAppStore((s) => s.playback.track);
 
   useEffect(() => {
+    const onErr = (ev: ErrorEvent) => {
+      ipc.diagLog(`JS_ERR:${view}`, `${ev.message} @ ${ev.filename}:${ev.lineno}:${ev.colno}`);
+    };
+    const onRej = (ev: PromiseRejectionEvent) => {
+      ipc.diagLog(`JS_REJ:${view}`, String(ev.reason));
+    };
+    window.addEventListener('error', onErr);
+    window.addEventListener('unhandledrejection', onRej);
+    ipc.diagLog(`VIEW_BOOT:${view}`, `href=${window.location.href} hidden=${document.hidden} vis=${document.visibilityState}`);
+
     if (isMain) {
       document.body.classList.add('mode-main');
     } else {
@@ -70,9 +80,11 @@ export const App: React.FC = () => {
       cleanup = fn;
     });
     return () => {
+      window.removeEventListener('error', onErr);
+      window.removeEventListener('unhandledrejection', onRej);
       cleanup?.();
     };
-  }, [isMain]);
+  }, [isMain, view]);
 
   // Dedicated secondary WebView2 windows
   if (view === 'island') return <IslandWindow />;

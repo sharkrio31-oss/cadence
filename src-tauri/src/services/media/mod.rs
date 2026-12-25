@@ -255,6 +255,7 @@ impl DiaryTracker {
 #[cfg(windows)]
 mod win_media {
     use super::*;
+    use std::sync::atomic::AtomicU64;
     use base64::engine::general_purpose::STANDARD as B64;
     use base64::Engine;
     use std::sync::mpsc::Receiver;
@@ -270,6 +271,132 @@ mod win_media {
     struct ArtCacheEntry {
         data_url: String,
         palette: ColorPalette,
+    }
+
+    /// Stabilizes GSMTC timeline position against Spotify's quirk of bumping
+    /// `LastUpdatedTime` every ~5s without advancing `Position()`.
+    struct PositionTracker {
+        track_id: String,
+        last_status: PlaybackStatus,
+        last_raw_pos_ms: u64,
+        anchor_pos_ms: u64,
+        anchor_updated_at_ms: i64,
+        anchor_instant: Instant,
+    }
+
+    impl PositionTracker {
+        fn new() -> Self {
+            Self {
+                track_id: String::new(),
+                last_status: PlaybackStatus::Unknown,
+                last_raw_pos_ms: 0,
+                anchor_pos_ms: 0,
+                anchor_updated_at_ms: Utc::now().timestamp_millis(),
+                anchor_instant: Instant::now(),
+            }
+        }
+
+        fn stabilize(
+            &mut self,
+            track_id: &str,
+            status: PlaybackStatus,
+            raw_pos_ms: u64,
+            raw_updated_at_ms: i64,
+            playback_rate: f64,
+            duration_ms: u64,
+            force_sync: bool,
+        ) -> (u64, i64) {
+            let now_ms = Utc::now().timestamp_millis();
+            let now_inst = Instant::now();
+            let rate = if playback_rate > 0.0 && playback_rate < 4.0 {
+                playback_rate
+            } else {
+                1.0
+            };
+
+            let track_changed = track_id != self.track_id;
+            let status_changed = status != self.last_status;
+            let raw_pos_changed = raw_pos_ms != self.last_raw_pos_ms;
+
+            // Only trust WinRT LastUpdatedTime if it is sane (within ±3s of wall clock);
+            // otherwise anchor to `now_ms` so interpolation never stalls or leaps.
+            let safe_lu = if (now_ms - raw_updated_at_ms).abs() <= 3_000 {
+                raw_updated_at_ms
+            } else {
+                now_ms
+            };
+
+            if track_changed || force_sync {
+                self.track_id = track_id.to_string();
+                self.last_status = status.clone();
+                self.last_raw_pos_ms = raw_pos_ms;
+                self.anchor_pos_ms = raw_pos_ms;
+                self.anchor_updated_at_ms = if status == PlaybackStatus::Playing {
+                    safe_lu
+                } else {
+                    now_ms
+                };
+                self.anchor_instant = now_inst;
+            } else if status_changed {
+                if status == PlaybackStatus::Playing {
+                    // Resuming playback: prefer fresh raw_pos if updated, else continue from held anchor
+                    if raw_pos_changed {
+                        self.anchor_pos_ms = raw_pos_ms;
+                    } else {
+                        let projected = self.projected_pos(rate, duration_ms);
+                        self.anchor_pos_ms = self.anchor_pos_ms.max(raw_pos_ms).min(projected.max(raw_pos_ms));
+                    }
+                    self.anchor_updated_at_ms = now_ms;
+                    self.anchor_instant = now_inst;
+                } else {
+                    // Pausing/stopping: freeze at current interpolated position unless raw moved
+                    let frozen = if raw_pos_changed {
+                        raw_pos_ms
+                    } else {
+                        self.projected_pos(rate, duration_ms)
+                    };
+                    self.anchor_pos_ms = frozen;
+                    self.anchor_updated_at_ms = now_ms;
+                    self.anchor_instant = now_inst;
+                }
+                self.last_status = status.clone();
+                self.last_raw_pos_ms = raw_pos_ms;
+            } else if raw_pos_changed {
+                // Player reported a genuine new timeline position (normal tick or seek).
+                self.anchor_pos_ms = raw_pos_ms;
+                self.anchor_updated_at_ms = if status == PlaybackStatus::Playing {
+                    // Guard against slightly stale Spotify position timestamps when seeking or advancing
+                    safe_lu
+                } else {
+                    now_ms
+                };
+                self.anchor_instant = now_inst;
+                self.last_raw_pos_ms = raw_pos_ms;
+            } else if status == PlaybackStatus::Playing {
+                // SMOKING-GUN FIX: Spotify frequently bumps `LastUpdatedTime` every ~5s
+                // while leaving `Position` unchanged. Keep advancing smoothly from our
+                // previous anchor instead of snapping back to the stale line!
+                let cur = self.projected_pos(rate, duration_ms);
+                self.anchor_pos_ms = cur;
+                self.anchor_updated_at_ms = now_ms;
+                self.anchor_instant = now_inst;
+            }
+
+            (self.anchor_pos_ms, self.anchor_updated_at_ms)
+        }
+
+        fn projected_pos(&self, rate: f64, duration_ms: u64) -> u64 {
+            let mut pos = self.anchor_pos_ms as f64;
+            if self.last_status == PlaybackStatus::Playing {
+                pos += self.anchor_instant.elapsed().as_secs_f64() * 1000.0 * rate;
+            }
+            let out = pos.max(0.0) as u64;
+            if duration_ms > 0 {
+                out.min(duration_ms)
+            } else {
+                out
+            }
+        }
     }
 
     pub fn run_loop(
@@ -323,9 +450,15 @@ mod win_media {
         let mut art_cache: HashMap<String, ArtCacheEntry> = HashMap::new();
         let mut last_sync = Instant::now();
         let mut last_track_key: Option<String> = None;
+        let mut last_track_meta: Option<(String, String, String)> = None;
+        let mut last_track_dur_ms: u64 = 0;
+        let mut pending_meta_since: Option<Instant> = None;
+        let lyrics_req_seq = Arc::new(AtomicU64::new(0));
+        let mut pos_tracker = PositionTracker::new();
         let mut diary = DiaryTracker::new();
 
         while running.load(Ordering::Relaxed) {
+            let mut force_pos_sync = false;
             // Drain pending control commands
             while let Ok(cmd) = rx.try_recv() {
                 if let Some(ref s) = current_session_obj {
@@ -349,22 +482,52 @@ mod win_media {
                             // GSMTC takes 100-nanosecond ticks
                             let ticks = (pos_ms as i64).saturating_mul(10_000);
                             let _ = s.TryChangePlaybackPositionAsync(ticks).and_then(|o| o.get());
+                            force_pos_sync = true;
                         }
-                        MediaCommand::SelectSession | MediaCommand::Refresh => {}
+                        MediaCommand::SelectSession | MediaCommand::Refresh => {
+                            force_pos_sync = true;
+                        }
                     }
                 }
                 dirty.store(true, Ordering::Release);
             }
 
-            // Event-driven wake OR gentle 1.5s fallback sync
+            // Event-driven wake OR gentle 1.0s fallback sync while running
             let need_sync = dirty.swap(false, Ordering::AcqRel)
-                || last_sync.elapsed() >= Duration::from_millis(1500);
+                || last_sync.elapsed() >= Duration::from_millis(1000);
 
             if need_sync {
                 last_sync = Instant::now();
                 let pref = preferred.read().clone();
-                let (new_state, chosen_session) =
+                let (mut new_state, chosen_session) =
                     read_all_sessions(&manager, pref.as_deref(), &mut art_cache);
+
+                // Stabilize timeline position so Spotify's bumping LastUpdatedTime
+                // never snaps LyricLive back to an older line!
+                if let Some(ref mut t) = new_state.track {
+                    let raw_pos = t.position_ms;
+                    let raw_lu = t.position_updated_at_ms;
+                    let (stab_pos, stab_lu) = pos_tracker.stabilize(
+                        &t.id,
+                        t.status.clone(),
+                        t.position_ms,
+                        t.position_updated_at_ms,
+                        t.playback_rate,
+                        t.duration_ms,
+                        force_pos_sync,
+                    );
+                    t.position_ms = stab_pos;
+                    t.position_updated_at_ms = stab_lu;
+                    crate::services::diagnostics::diag_append(
+                        "GSMTC",
+                        &format!(
+                            "app={} title='{}' status={:?} raw_pos={}ms raw_lu={} stab_pos={}ms stab_lu={} dur={}ms rate={}",
+                            t.source_app_name, t.title, t.status, raw_pos, raw_lu, stab_pos, stab_lu, t.duration_ms, t.playback_rate
+                        ),
+                    );
+                } else {
+                    crate::services::diagnostics::diag_append("GSMTC", "track=None");
+                }
 
                 // Subscribe to per-session events whenever chosen session changes
                 let new_id = chosen_session
@@ -397,13 +560,14 @@ mod win_media {
                 // Update diary tracker
                 diary.update(new_state.track.as_ref(), &storage, &app);
 
-                // Auto-trigger lyrics lookup on genuine track change
-                let current_track_key = new_state.track.as_ref().and_then(|t| {
+                // Auto-trigger lyrics lookup on genuine track change.
+                // Guard against Spotify updating MediaProperties BEFORE TimelineProperties
+                // (which previously caused wrong-duration `notFound` cache pollution!).
+                let current_track_info = new_state.track.as_ref().and_then(|t| {
                     if t.title.trim().is_empty() {
                         None
                     } else {
                         Some((
-                            LyricsService::make_track_key(&t.title, &t.artist, &t.album, t.duration_ms),
                             t.title.clone(),
                             t.artist.clone(),
                             t.album.clone(),
@@ -412,18 +576,70 @@ mod win_media {
                     }
                 });
 
-                if let Some((tk, title, artist, album, dur)) = current_track_key {
-                    if last_track_key.as_deref() != Some(tk.as_str()) {
-                        last_track_key = Some(tk);
+                if let Some((title, artist, album, dur)) = current_track_info {
+                    let meta = (title.clone(), artist.clone(), album.clone());
+                    let meta_changed = last_track_meta.as_ref() != Some(&meta);
+                    if meta_changed {
+                        last_track_meta = Some(meta);
+                        pending_meta_since = Some(Instant::now());
+                    }
+
+                    // Defer lookup up to 900ms if metadata just changed while duration still
+                    // equals the previous song's duration (or 0).
+                    let suspicious_dur = pending_meta_since
+                        .map(|ts| {
+                            ts.elapsed() < Duration::from_millis(900)
+                                && (dur == 0 || (last_track_dur_ms > 0 && dur.abs_diff(last_track_dur_ms) < 500))
+                        })
+                        .unwrap_or(false);
+
+                    let tk = LyricsService::make_track_key(&title, &artist, &album, dur);
+                    if !suspicious_dur && last_track_key.as_deref() != Some(tk.as_str()) {
+                        last_track_key = Some(tk.clone());
+                        last_track_dur_ms = dur;
+                        pending_meta_since = None;
+                        let my_seq = lyrics_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+                        let seq_ref = lyrics_req_seq.clone();
                         let lyrics_svc = lyrics.clone();
                         let app_handle = app.clone();
+                        crate::services::diagnostics::diag_append(
+                            "LYRICS_FETCH",
+                            &format!("seq={} key='{}' title='{}' dur={}ms", my_seq, tk, title, dur),
+                        );
                         tauri::async_runtime::spawn(async move {
                             let res = lyrics_svc.get_lyrics(&title, &artist, &album, dur, false).await;
-                            let _ = app_handle.emit(crate::events::EVT_LYRICS_UPDATED, &res);
+                            let cur_seq = seq_ref.load(Ordering::SeqCst);
+                            let first_ms = res.lines.first().map(|l| l.time_ms);
+                            let last_ms = res.lines.last().map(|l| l.time_ms);
+                            // Drop stale responses so an older slow lookup never overwrites the current song!
+                            if cur_seq == my_seq {
+                                crate::services::diagnostics::diag_append(
+                                    "LYRICS_EMIT",
+                                    &format!(
+                                        "seq={} key='{}' status={:?} src={:?} lines={} first={:?} last={:?}",
+                                        my_seq, res.track_key, res.status, res.source, res.lines.len(), first_ms, last_ms
+                                    ),
+                                );
+                                let _ = app_handle.emit(crate::events::EVT_LYRICS_UPDATED, &res);
+                            } else {
+                                crate::services::diagnostics::diag_append(
+                                    "LYRICS_DROP_STALE",
+                                    &format!("seq={} cur_seq={} key='{}'", my_seq, cur_seq, res.track_key),
+                                );
+                            }
                         });
+                    } else if suspicious_dur {
+                        crate::services::diagnostics::diag_append(
+                            "LYRICS_DEFER",
+                            &format!("title='{}' dur={}ms prev_dur={}ms", title, dur, last_track_dur_ms),
+                        );
                     }
-                } else if last_track_key.is_some() {
+                } else if last_track_key.is_some() || last_track_meta.is_some() {
                     last_track_key = None;
+                    last_track_meta = None;
+                    last_track_dur_ms = 0;
+                    pending_meta_since = None;
+                    lyrics_req_seq.fetch_add(1, Ordering::SeqCst);
                 }
 
                 // Cap artwork cache to 20 tracks to keep memory bounded
@@ -479,6 +695,24 @@ mod win_media {
         if let Some(pref) = preferred_id {
             chosen_idx = all_sessions.iter().position(|(id, _)| id == pref);
         }
+        // Prefer GSMTC current session if it IS actively playing; otherwise prefer ANY playing session
+        if chosen_idx.is_none() {
+            if let Ok(cur) = manager.GetCurrentSession() {
+                if let Ok(cur_id) = cur.SourceAppUserModelId() {
+                    let cid = cur_id.to_string();
+                    if let Some(idx) = all_sessions.iter().position(|(id, _)| id == &cid) {
+                        if sessions_info[idx].status == PlaybackStatus::Playing {
+                            chosen_idx = Some(idx);
+                        }
+                    }
+                }
+            }
+        }
+        if chosen_idx.is_none() {
+            chosen_idx = sessions_info
+                .iter()
+                .position(|s| s.status == PlaybackStatus::Playing);
+        }
         if chosen_idx.is_none() {
             if let Ok(cur) = manager.GetCurrentSession() {
                 if let Ok(cur_id) = cur.SourceAppUserModelId() {
@@ -487,11 +721,8 @@ mod win_media {
                 }
             }
         }
-        if chosen_idx.is_none() {
-            chosen_idx = sessions_info
-                .iter()
-                .position(|s| s.status == PlaybackStatus::Playing)
-                .or(if all_sessions.is_empty() { None } else { Some(0) });
+        if chosen_idx.is_none() && !all_sessions.is_empty() {
+            chosen_idx = Some(0);
         }
 
         let chosen_session = chosen_idx.map(|idx| {
@@ -676,5 +907,43 @@ mod win_media {
         let palette = colors::extract_palette_from_bytes(&buf);
         let data_url = format!("data:{};base64,{}", mime, B64.encode(&buf));
         Some((data_url, palette))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn test_position_tracker_ignores_spotify_stale_last_updated_bump() {
+            let mut tr = PositionTracker::new();
+            let now = Utc::now().timestamp_millis();
+            // Start playing at 10,000ms
+            let (p1, _) = tr.stabilize("sp::song", PlaybackStatus::Playing, 10_000, now, 1.0, 180_000, false);
+            assert_eq!(p1, 10_000);
+
+            std::thread::sleep(Duration::from_millis(80));
+            // Spotify bumps LastUpdatedTime to "now" while leaving raw Position stuck at 10,000ms!
+            let now2 = Utc::now().timestamp_millis();
+            let (p2, _) = tr.stabilize("sp::song", PlaybackStatus::Playing, 10_000, now2, 1.0, 180_000, false);
+            assert!(p2 >= 10_060, "expected position to advance smoothly past 10060ms, got {p2}");
+
+            // Genuine seek forward to 45,000ms must snap immediately
+            let now3 = Utc::now().timestamp_millis();
+            let (p3, _) = tr.stabilize("sp::song", PlaybackStatus::Playing, 45_000, now3, 1.0, 180_000, false);
+            assert_eq!(p3, 45_000);
+
+            // Genuine seek backward to 5,000ms must snap immediately
+            let now4 = Utc::now().timestamp_millis();
+            let (p4, _) = tr.stabilize("sp::song", PlaybackStatus::Playing, 5_000, now4, 1.0, 180_000, false);
+            assert_eq!(p4, 5_000);
+
+            // Pause freezes cleanly
+            let (p5, _) = tr.stabilize("sp::song", PlaybackStatus::Paused, 5_000, now4, 1.0, 180_000, false);
+            assert!(p5 >= 5_000 && p5 < 5_500);
+
+            // Track change resets anchor to new track's position
+            let (p6, _) = tr.stabilize("sp::next", PlaybackStatus::Playing, 0, now4, 1.0, 200_000, false);
+            assert_eq!(p6, 0);
+        }
     }
 }

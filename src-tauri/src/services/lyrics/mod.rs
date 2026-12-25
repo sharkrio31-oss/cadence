@@ -13,7 +13,7 @@ use serde::Deserialize;
 use crate::models::{LyricsResult, LyricsSearchCandidate, LyricsSource, LyricsStatus};
 use crate::services::storage::StorageService;
 
-pub const CADENCE_USER_AGENT: &str = "Cadence/1.0.0 (Windows Desktop Music Companion; +https://lrclib.net)";
+pub const CADENCE_USER_AGENT: &str = "Cadence/1.2.2 (Windows Desktop Music Companion; +https://lrclib.net)";
 const NEGATIVE_CACHE_TTL_MS: i64 = 1000 * 60 * 60 * 12; // 12h for 404
 const MIN_REQUEST_INTERVAL_MS: u64 = 450;
 

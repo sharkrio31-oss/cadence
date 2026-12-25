@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import type { AudioFrame, ColorPalette, WallpaperSceneConfig, WallpaperSceneId } from '@/types';
 import { DEFAULT_SCENE_CONFIG } from '@/types';
 import { audioBus } from '@/services/audioBus';
+import { ipc } from '@/services/ipc';
 import { perfMonitor } from '@/services/perfMonitor';
 import { createFrameScheduler, type FrameScheduler } from '@/utils/frameScheduler';
 import { resolveScenePalette, SCENE_RENDERERS } from './scenes';
@@ -17,6 +18,7 @@ interface WallpaperCanvasProps {
   paused?: boolean;
   reducedMotion?: boolean;
   staticSnapshot?: boolean;
+  pauseWhenHidden?: boolean;
   perfId?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -42,6 +44,7 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
   paused = false,
   reducedMotion = false,
   staticSnapshot = false,
+  pauseWhenHidden = true,
   perfId,
   className,
   style,
@@ -199,7 +202,7 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
 
     const sched = createFrameScheduler({
       targetFps: effFps,
-      pauseWhenHidden: true,
+      pauseWhenHidden,
       statsIntervalMs: 1000,
       onFrame: (_ts, dt) => {
         const p = propsRef.current;
@@ -225,6 +228,13 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
           }
         }
 
+        if (loopId === 'desktop-wallpaper') {
+          const a = audioBus.get();
+          ipc.diagLog(
+            'WP_TICK',
+            `scene=${p.sceneId} hidden=${document.hidden} fps=${st.actualFps} raf/s=${st.rafCallbacksPerSec} paused=${p.paused} audAge=${Math.round(audioBus.getLastEventAgeMs())}ms rms=${a.rms.toFixed(3)} bass=${a.bass.toFixed(3)} q=${qualityScale}`,
+          );
+        }
         perfMonitor.recordScene({
           id: loopId,
           requestedFps: st.requestedFps,
@@ -259,7 +269,7 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
       ro.disconnect();
       unregister();
     };
-  }, [sceneId, staticSnapshot]);
+  }, [sceneId, staticSnapshot, pauseWhenHidden]);
 
   return (
     <canvas

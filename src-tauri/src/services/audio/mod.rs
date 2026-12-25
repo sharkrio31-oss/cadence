@@ -92,10 +92,20 @@ fn audio_worker(
 
     #[cfg(windows)]
     let mut loopback = wasapi::LoopbackCapture::try_open().ok();
+    let mut empty_polls: u32 = 0;
 
     let mut ring = vec![0.0f32; FFT_SIZE];
     let mut ring_len = 0usize;
     let mut last_was_silent = false;
+    let mut diag_last = Instant::now();
+    let mut dev_check_last = Instant::now();
+    let mut diag_emits: u32 = 0;
+    let mut diag_skipped: u32 = 0;
+    let mut diag_packets: u32 = 0;
+    let mut diag_silent_packets: u32 = 0;
+    let mut diag_peak_rms: f32 = 0.0;
+    let mut diag_peak_bass: f32 = 0.0;
+    let mut diag_beats: u32 = 0;
 
     while running.load(Ordering::Relaxed) {
         let cfg = config.read().clone();
@@ -154,8 +164,26 @@ fn audio_worker(
             }
 
             if let Some(ref mut cap) = loopback {
-                match cap.read_mono_into(&mut ring, &mut ring_len) {
-                    Ok(sr) => {
+                // Re-check default output endpoint every 2s when idle so switching
+                // headphones/speakers (e.g. HDMI monitor -> KZ dx) picks up audio automatically.
+                if last_was_silent && dev_check_last.elapsed() >= Duration::from_secs(2) {
+                    dev_check_last = Instant::now();
+                    if let Ok(cur_id) = wasapi::default_output_device_id() {
+                        if cur_id != cap.device_name {
+                            crate::services::diagnostics::diag_append(
+                                "WASAPI_SWITCH",
+                                &format!("old='{}' new='{}'", cap.device_name, cur_id),
+                            );
+                            loopback = wasapi::LoopbackCapture::try_open().ok();
+                            last_was_silent = false;
+                            continue;
+                        }
+                    }
+                }
+                match cap.read_mono_into(&mut ring, &mut ring_len, &mut empty_polls) {
+                    Ok((sr, pkts, silent_pkts)) => {
+                        diag_packets += pkts;
+                        diag_silent_packets += silent_pkts;
                         if last_emit.elapsed() >= emit_interval {
                             last_emit = Instant::now();
                             let t0 = Instant::now();
@@ -168,21 +196,45 @@ fn audio_worker(
                                 false,
                             );
                             frame.process_us = t0.elapsed().as_micros() as u64;
+                            diag_peak_rms = diag_peak_rms.max(frame.rms);
+                            diag_peak_bass = diag_peak_bass.max(frame.bass);
+                            if frame.beat { diag_beats += 1; }
                             let is_silent = frame.rms < 0.004 && frame.bass < 0.004 && !frame.beat;
                             if is_silent && last_was_silent {
-                                // Skip redundant silent IPC traffic while desktop is quiet
+                                diag_skipped += 1;
+                            } else {
+                                last_was_silent = is_silent;
+                                *latest.write() = frame.clone();
+                                let _ = app.emit(EVT_AUDIO_FRAME, &frame);
+                                diag_emits += 1;
+                            }
+                            if diag_last.elapsed() >= Duration::from_secs(1) {
+                                crate::services::diagnostics::diag_append(
+                                    "WASAPI",
+                                    &format!(
+                                        "dev='{}' sr={} ch={} bits={} float={} pkts={} silent_pkts={} emits={} skipped={} peak_rms={:.3} peak_bass={:.3} last=({:.3},{:.3},{:.3},{:.3}) beats={}",
+                                        cap.device_name, sr, cap.channels, cap.bits_per_sample, cap.is_float,
+                                        diag_packets, diag_silent_packets, diag_emits, diag_skipped,
+                                        diag_peak_rms, diag_peak_bass, frame.rms, frame.bass, frame.mid, frame.high, diag_beats
+                                    ),
+                                );
+                                diag_last = Instant::now();
+                                diag_packets = 0; diag_silent_packets = 0;
+                                diag_emits = 0; diag_skipped = 0;
+                                diag_peak_rms = 0.0; diag_peak_bass = 0.0; diag_beats = 0;
+                            }
+                            if is_silent && last_was_silent {
                                 thread::sleep(Duration::from_millis(60));
                                 continue;
                             }
-                            last_was_silent = is_silent;
-                            *latest.write() = frame.clone();
-                            let _ = app.emit(EVT_AUDIO_FRAME, &frame);
                         }
                         thread::sleep(Duration::from_millis(if last_was_silent { 45 } else { 14 }));
                     }
-                    Err(_) => {
+                    Err(e) => {
+                        crate::services::diagnostics::diag_append("WASAPI_ERR", &e);
                         // Device changed or disconnected — reopen cleanly
                         loopback = None;
+                        last_was_silent = false;
                         thread::sleep(Duration::from_millis(300));
                     }
                 }
@@ -212,13 +264,32 @@ mod wasapi {
     const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
     const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_DATA1: u32 = 0x0000_0003;
 
+    pub fn default_output_device_id() -> Result<String, String> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(|e| format!("IMMDeviceEnumerator failed: {e}"))?;
+            let device = enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .map_err(|e| format!("GetDefaultAudioEndpoint failed: {e}"))?;
+            let id = device
+                .GetId()
+                .map_err(|e| format!("GetId failed: {e}"))?;
+            let s = id.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(id.0 as *const _));
+            Ok(s)
+        }
+    }
+
     pub struct LoopbackCapture {
         audio_client: IAudioClient,
         capture_client: IAudioCaptureClient,
         sample_rate: u32,
-        channels: usize,
-        is_float: bool,
-        bits_per_sample: u16,
+        pub channels: usize,
+        pub is_float: bool,
+        pub bits_per_sample: u16,
+        pub device_name: String,
     }
 
     impl LoopbackCapture {
@@ -233,6 +304,15 @@ mod wasapi {
                 let device = enumerator
                     .GetDefaultAudioEndpoint(eRender, eConsole)
                     .map_err(|e| format!("No default output audio device: {e}"))?;
+                let device_name = device
+                    .GetId()
+                    .ok()
+                    .map(|p| {
+                        let s = p.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(p.0 as *const _));
+                        s
+                    })
+                    .unwrap_or_else(|| "unknown".to_string());
 
                 let audio_client: IAudioClient = device
                     .Activate(CLSCTX_ALL, None)
@@ -281,6 +361,10 @@ mod wasapi {
                     .Start()
                     .map_err(|e| format!("AudioClient Start failed: {e}"))?;
 
+                crate::services::diagnostics::diag_append(
+                    "WASAPI_OPEN",
+                    &format!("dev='{}' sr={} ch={} bits={} float={}", device_name, sample_rate, channels, bits_per_sample, is_float),
+                );
                 Ok(Self {
                     audio_client,
                     capture_client,
@@ -288,14 +372,23 @@ mod wasapi {
                     channels,
                     is_float,
                     bits_per_sample,
+                    device_name,
                 })
             }
         }
 
         /// Reads available loopback audio packets into a rolling mono ring buffer.
         /// Audio is discarded immediately after analysis — never saved or transmitted.
-        pub fn read_mono_into(&mut self, ring: &mut [f32], ring_len: &mut usize) -> Result<u32, String> {
+        pub fn read_mono_into(
+            &mut self,
+            ring: &mut [f32],
+            ring_len: &mut usize,
+            empty_polls: &mut u32,
+        ) -> Result<(u32, u32, u32), String> {
             let cap = ring.len();
+            let mut got_audio_packet = false;
+            let mut pkts = 0u32;
+            let mut silent_pkts = 0u32;
             unsafe {
                 let mut packet_len = self
                     .capture_client
@@ -303,6 +396,7 @@ mod wasapi {
                     .map_err(|e| format!("GetNextPacketSize: {e}"))?;
 
                 while packet_len > 0 {
+                    pkts += 1;
                     let mut data_ptr: *mut u8 = ptr::null_mut();
                     let mut num_frames = 0u32;
                     let mut flags = 0u32;
@@ -312,8 +406,12 @@ mod wasapi {
                         .map_err(|e| format!("GetBuffer: {e}"))?;
 
                     let is_silent = (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0;
+                    if is_silent { silent_pkts += 1; }
 
                     if num_frames > 0 {
+                        if !is_silent && !data_ptr.is_null() {
+                            got_audio_packet = true;
+                        }
                         let frames = num_frames as usize;
                         // Slide ring left if incoming frames fit within capacity
                         if frames >= cap {
@@ -348,13 +446,18 @@ mod wasapi {
                         .map_err(|e| format!("GetNextPacketSize: {e}"))?;
                 }
             }
-            // If no packets arrived, gradually decay the tail toward zero so UI rests smoothly
-            if *ring_len > 0 {
-                for s in &mut ring[..*ring_len] {
-                    *s *= 0.96;
+            if got_audio_packet {
+                *empty_polls = 0;
+            } else {
+                *empty_polls = empty_polls.saturating_add(1);
+                // Only decay toward zero after sustained absence of audio packets (~45ms+)
+                if *empty_polls >= 3 && *ring_len > 0 {
+                    for s in &mut ring[..*ring_len] {
+                        *s *= 0.92;
+                    }
                 }
             }
-            Ok(self.sample_rate)
+            Ok((self.sample_rate, pkts, silent_pkts))
         }
 
         #[inline]
@@ -371,6 +474,19 @@ mod wasapi {
                 let off = frame_idx * self.channels;
                 for c in 0..self.channels {
                     sum += *samples.add(off + c) as f32 / 32768.0;
+                }
+            } else if !self.is_float && self.bits_per_sample == 24 {
+                let off = frame_idx * self.channels * 3;
+                for c in 0..self.channels {
+                    let b = base.add(off + c * 3);
+                    let raw = ((*b as i32) | ((*b.add(1) as i32) << 8) | ((*b.add(2) as i32) << 16)) << 8 >> 8;
+                    sum += raw as f32 / 8_388_608.0;
+                }
+            } else if !self.is_float && self.bits_per_sample == 32 {
+                let samples = base as *const i32;
+                let off = frame_idx * self.channels;
+                for c in 0..self.channels {
+                    sum += *samples.add(off + c) as f32 / 2_147_483_648.0;
                 }
             }
             (sum / self.channels as f32).clamp(-1.0, 1.0)
