@@ -373,6 +373,48 @@ export interface WallpaperSceneConfig {
   opacity: number;
 }
 
+export type LyricLiveModeId =
+  | 'constellation'
+  | 'flow'
+  | 'kinetic'
+  | 'particle'
+  | 'spiral'
+  | 'ink'
+  | 'horizon'
+  | 'orbit';
+
+export type LyricLiveMoodProfile =
+  | 'auto-energy'
+  | 'chill'
+  | 'energetic'
+  | 'nocturnal'
+  | 'minimal';
+
+export interface LyricLiveSettings {
+  enabled: boolean;
+  mode: LyricLiveModeId;
+  backgroundScene: 'integrated' | WallpaperSceneId;
+  moodProfile: LyricLiveMoodProfile;
+  animationIntensity: number;
+  audioSensitivity: number;
+  environmentalIntensity: number;
+  particleDensity: number;
+  wordTransitionSpeed: number;
+  fontFamily: string;
+  fontWeight: number;
+  fontSize: number;
+  positionY: number; // 20..80 percent
+  scale: number; // 0.6..1.4
+  useAlbumColors: boolean;
+  customPrimaryColor: string;
+  customAccentColor: string;
+  customSecondaryColor: string;
+  fpsLimit: 30 | 60 | 120;
+  adaptiveQuality: boolean;
+  showTrackInfo: boolean;
+  showArtworkCore: boolean;
+}
+
 export interface AppSettings {
   general: {
     startWithWindows: boolean;
@@ -510,6 +552,7 @@ export interface AppSettings {
     michaelX: number;
     michaelY: number;
   };
+  lyricLive: LyricLiveSettings;
 }
 
 export const DEFAULT_SCENE_CONFIG: WallpaperSceneConfig = {
@@ -657,5 +700,29 @@ export const DEFAULT_SETTINGS: AppSettings = {
     showMichael: false,
     michaelX: 84,
     michaelY: 82,
+  },
+  lyricLive: {
+    enabled: false,
+    mode: 'constellation',
+    backgroundScene: 'integrated',
+    moodProfile: 'auto-energy',
+    animationIntensity: 0.85,
+    audioSensitivity: 1.0,
+    environmentalIntensity: 0.85,
+    particleDensity: 1.0,
+    wordTransitionSpeed: 1.0,
+    fontFamily: 'Inter, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif',
+    fontWeight: 700,
+    fontSize: 44,
+    positionY: 50,
+    scale: 1.0,
+    useAlbumColors: true,
+    customPrimaryColor: '#6366f1',
+    customAccentColor: '#a78bfa',
+    customSecondaryColor: '#22d3ee',
+    fpsLimit: 60,
+    adaptiveQuality: true,
+    showTrackInfo: true,
+    showArtworkCore: true,
   },
 };

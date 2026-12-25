@@ -316,7 +316,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
       }
 
       try {
-        const status = await ipc.setLiveWallpaper(s.wallpaper.enabled, s.wallpaper.monitorId);
+        const wallpaperActive = s.wallpaper.enabled || s.lyricLive.enabled;
+        const status = await ipc.setLiveWallpaper(wallpaperActive, s.wallpaper.monitorId);
         set({ wallpaperStatus: status });
       } catch (e) {
         console.warn('setLiveWallpaper failed:', e);

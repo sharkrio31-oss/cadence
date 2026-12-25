@@ -1,6 +1,6 @@
 [package]
 name = "cadence"
-version = "1.2.0"
+version = "1.2.1"
 description = "Clean-room Windows music desktop companion"
 authors = ["Cadence Contributors"]
 edition = "2021"

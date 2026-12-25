@@ -10,6 +10,7 @@ import {
   Music2,
   Palette,
   Settings,
+  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { ipc, isTauri } from '@/services/ipc';
 import { OverviewPage } from '@/pages/OverviewPage';
 import { LyricsPage } from '@/pages/LyricsPage';
 import { WallpaperPage } from '@/pages/WallpaperPage';
+import { LyricLivePage } from '@/pages/LyricLivePage';
 import { DesktopPage } from '@/pages/DesktopPage';
 import { SystemPage } from '@/pages/SystemPage';
 import { DiaryPage, SettingsExtrasPage } from '@/pages/ExtrasPage';
@@ -39,6 +41,7 @@ const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'themes', label: 'Theme Gallery', icon: Palette },
   { id: 'lyrics', label: 'Lyrics Engine', icon: Music2 },
+  { id: 'lyric-live', label: 'LyricLive', icon: Sparkles },
   { id: 'wallpapers', label: 'Live Wallpapers', icon: MonitorPlay },
   { id: 'desktop', label: 'Island & Desktop', icon: Disc3 },
   { id: 'system', label: 'Audio & System', icon: Activity },
@@ -84,6 +87,8 @@ export const App: React.FC = () => {
         return <ThemesPage />;
       case 'lyrics':
         return <LyricsPage />;
+      case 'lyric-live':
+        return <LyricLivePage />;
       case 'wallpapers':
         return <WallpaperPage />;
       case 'desktop':
