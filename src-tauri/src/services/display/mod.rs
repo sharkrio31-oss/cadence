@@ -75,6 +75,20 @@ mod win_display {
         OsString::from_wide(&buf[..len]).to_string_lossy().to_string()
     }
 
+    fn query_refresh_rate(dev_buf: &[u16]) -> u32 {
+        use windows::core::PCWSTR;
+        use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+        unsafe {
+            let mut dm: DEVMODEW = mem::zeroed();
+            dm.dmSize = mem::size_of::<DEVMODEW>() as u16;
+            if EnumDisplaySettingsW(PCWSTR(dev_buf.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm).as_bool() {
+                dm.dmDisplayFrequency
+            } else {
+                0
+            }
+        }
+    }
+
     /// Probes DDC/CI capabilities FIRST — never issues unsupported commands.
     fn query_ddc_brightness(hmon: HMONITOR) -> (bool, Option<u32>, String) {
         unsafe {
@@ -156,6 +170,7 @@ mod win_display {
                 work_height: (w.bottom - w.top).max(1),
                 scale_factor: cm.dpi_x as f64 / 96.0,
                 is_primary,
+                refresh_rate_hz: query_refresh_rate(&cm.info.szDevice),
                 brightness_supported: ddc_ok,
                 brightness_method: method.to_string(),
                 brightness: ddc_level,

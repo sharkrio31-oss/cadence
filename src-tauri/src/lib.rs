@@ -17,6 +17,7 @@ use services::lyrics::LyricsService;
 use services::media::MediaService;
 use services::storage::StorageService;
 use services::themes::ThemeService;
+use services::visualizers::VisualizerService;
 use services::wallpaper::WallpaperHostService;
 use services::weather::WeatherService;
 
@@ -34,6 +35,7 @@ pub fn run() {
     let wallpaper_host = Arc::new(WallpaperHostService::new());
     let keyboard = Arc::new(KeyboardService::new());
     let themes = Arc::new(ThemeService::new(storage.clone()));
+    let visualizers = Arc::new(VisualizerService::new(storage.clone()));
 
     let app_state = AppState {
         storage: storage.clone(),
@@ -44,6 +46,7 @@ pub fn run() {
         wallpaper_host: wallpaper_host.clone(),
         keyboard: keyboard.clone(),
         themes: themes.clone(),
+        visualizers: visualizers.clone(),
     };
 
     tauri::Builder::default()
@@ -109,6 +112,7 @@ pub fn run() {
             commands::export_diary_json,
             commands::get_data_dir,
             commands::get_process_diagnostics,
+            commands::get_environment_info,
             commands::diag_log,
             commands::backup_settings,
             commands::list_installed_themes,
@@ -117,6 +121,12 @@ pub fn run() {
             commands::uninstall_theme,
             commands::export_theme_package,
             commands::fetch_theme_catalog,
+            commands::list_installed_visualizers,
+            commands::install_visualizer_file,
+            commands::install_visualizer_url,
+            commands::uninstall_visualizer,
+            commands::export_visualizer_package,
+            commands::fetch_visualizer_catalog,
         ])
         .on_window_event(|window, event| {
             if window.label() == "main" {

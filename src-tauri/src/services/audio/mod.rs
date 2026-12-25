@@ -196,6 +196,10 @@ fn audio_worker(
                                 false,
                             );
                             frame.process_us = t0.elapsed().as_micros() as u64;
+                            frame.endpoint_name = Some(cap.friendly_name.clone());
+                            // Capture latency estimate: WASAPI poll interval + FFT window half-duration (~10.7ms @ 48kHz)
+                            let fft_half_ms = (FFT_SIZE as f32 / (2.0 * sr.max(1) as f32)) * 1000.0;
+                            frame.capture_latency_ms = fft_half_ms + 14.0;
                             diag_peak_rms = diag_peak_rms.max(frame.rms);
                             diag_peak_bass = diag_peak_bass.max(frame.bass);
                             if frame.beat { diag_beats += 1; }
@@ -290,6 +294,7 @@ mod wasapi {
         pub is_float: bool,
         pub bits_per_sample: u16,
         pub device_name: String,
+        pub friendly_name: String,
     }
 
     impl LoopbackCapture {
@@ -313,6 +318,7 @@ mod wasapi {
                         s
                     })
                     .unwrap_or_else(|| "unknown".to_string());
+                let friendly_name = query_friendly_name(&device).unwrap_or_else(|| device_name.clone());
 
                 let audio_client: IAudioClient = device
                     .Activate(CLSCTX_ALL, None)
@@ -373,6 +379,7 @@ mod wasapi {
                     is_float,
                     bits_per_sample,
                     device_name,
+                    friendly_name,
                 })
             }
         }
@@ -490,6 +497,22 @@ mod wasapi {
                 }
             }
             (sum / self.channels as f32).clamp(-1.0, 1.0)
+        }
+    }
+
+    fn query_friendly_name(device: &windows::Win32::Media::Audio::IMMDevice) -> Option<String> {
+        use windows::Win32::System::Com::STGM_READ;
+        use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+        const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+            fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+            pid: 14,
+        };
+        unsafe {
+            let store = device.OpenPropertyStore(STGM_READ).ok()?;
+            let mut pv = store.GetValue(&PKEY_DEVICE_FRIENDLY_NAME).ok()?;
+            let s = pv.to_string();
+            let _ = windows::Win32::System::Com::StructuredStorage::PropVariantClear(&mut pv);
+            if s.trim().is_empty() { None } else { Some(s) }
         }
     }
 

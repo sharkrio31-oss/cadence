@@ -8,10 +8,11 @@ import type {
 } from '@/types';
 import {
   computeLineProgress,
-  computePlaybackPositionMs,
   findActiveLineIndex,
   findActiveWordIndex,
 } from '@/utils/lyricsSync';
+import { AuthoritativePlaybackClock } from '@/services/playbackClock';
+import { syncTelemetry } from '@/services/syncTelemetry';
 import { resolveScenePalette, SCENE_RENDERERS } from '@/features/wallpaper/scenes';
 import { PaletteMorpher, rgbCss, type LivePaletteRGB, type RGB } from './colorMorph';
 import { resolveMoodScalar } from './types';
@@ -187,6 +188,8 @@ export class LyricLiveEngine {
   private framesRendered = 0;
   private beatCount = 0;
   private ambientRingTimer = 0;
+  private clock = new AuthoritativePlaybackClock();
+  private preloadedKey = '';
   private telemetry: LyricLiveTelemetry = {
     framesRendered: 0,
     simTimeSec: 2.5,
@@ -464,18 +467,48 @@ export class LyricLiveEngine {
       }
     }
 
-    // Active lyric line & word calculation
+    // Active lyric line & word calculation using the single authoritative monotonic clock
     const useDemo = previewDemo;
     const lines = useDemo ? DEMO_LYRIC_LINES : (lyrics?.lines ?? []);
+    const monoNow = typeof performance !== 'undefined' ? performance.now() : nowMs;
+    this.clock.sync(useDemo ? null : track, monoNow, nowMs);
+    const clk = this.clock.sample(monoNow);
     const posMs = useDemo
       ? (this.simTime * 1000) % 14400
-      : computePlaybackPositionMs(track, nowMs);
+      : clk.positionMs;
     const offsetMs = useDemo ? 0 : (lyrics?.offsetMs ?? 0);
     const activeIdx = findActiveLineIndex(lines, posMs, offsetMs);
     const safeIdx = activeIdx >= 0 ? activeIdx : -1;
     const activeLine = safeIdx >= 0 ? lines[safeIdx] : undefined;
     const lineProgress = computeLineProgress(activeLine, posMs, offsetMs, 3600);
     const wordIdx = activeLine ? findActiveWordIndex(activeLine, posMs, offsetMs) : -1;
+
+    if (!useDemo && track?.id) {
+      syncTelemetry.resetForTrack(track.id);
+      syncTelemetry.recordLatencies({
+        mediaUpdateDelayMs: clk.mediaUpdateDelayMs,
+        audioCaptureLatencyMs: audio.captureLatencyMs ?? 0,
+        renderLatencyMs: dt * 1000,
+        lyricOffsetMs: offsetMs,
+        isStale: clk.isStale,
+      });
+    }
+
+    // Preload upcoming lyric line glyph targets in Particle mode ~450ms before transition
+    // so text appears immediately on its timestamp with zero stall.
+    if (settings.mode === 'particle' && safeIdx >= 0 && safeIdx + 1 < lines.length) {
+      const nextLine = lines[safeIdx + 1];
+      const timeToNext = nextLine.timeMs - (posMs + offsetMs);
+      if (timeToNext > 0 && timeToNext <= 450 && nextLine.text.trim()) {
+        const preloadKey = `${nextLine.text}|${Math.round(w)}|${Math.round(h)}`;
+        if (preloadKey !== this.preloadedKey) {
+          this.preloadedKey = preloadKey;
+          // Warm canvas font metrics cleanly without interrupting current particles
+          ctx.font = `${Math.max(700, settings.fontWeight)} ${Math.round(settings.fontSize * 0.85)}px ${settings.fontFamily}`;
+          ctx.measureText(nextLine.text);
+        }
+      }
+    }
 
     this.telemetry = {
       framesRendered: this.framesRendered,
@@ -495,6 +528,15 @@ export class LyricLiveEngine {
       this.prevLineText = this.lastLineIdx >= 0 ? (lines[this.lastLineIdx]?.text ?? '') : '';
       this.lastLineIdx = safeIdx;
       this.lineEnterAge = 0;
+      if (!useDemo && track?.id && activeLine && activeLine.text.trim()) {
+        syncTelemetry.recordTransition({
+          trackId: track.id,
+          lineIndex: safeIdx,
+          lineText: activeLine.text,
+          targetTimestampMs: activeLine.timeMs,
+          actualPositionMs: posMs + offsetMs,
+        });
+      }
       if (settings.mode === 'particle' && activeLine && activeLine.text.trim()) {
         // Scatter old bound particles outward gently before reforming into new line
         for (let i = 0; i < Math.min(MAX_GLYPH_PARTICLES, Math.floor(420 * settings.particleDensity)); i++) {
@@ -1170,12 +1212,12 @@ export class LyricLiveEngine {
     }
 
     if (!activeLine) return;
-    // Ink reveal mask expanding horizontally across the active lyric
-    const reveal = Math.min(1, this.lineEnterAge * 1.45 + lineProgress * 0.3);
+    // Ink reveal mask opens quickly so the active lyric is immediately legible on its timestamp
+    const reveal = Math.min(1, this.lineEnterAge * 4.2 + lineProgress * 0.4);
     const fs = Math.round(settings.fontSize * 1.05 * scale);
     ctx.save();
     ctx.beginPath();
-    const maskW = w * (0.25 + reveal * 0.75);
+    const maskW = w * (0.62 + reveal * 0.38);
     ctx.ellipse(w * 0.5, yCenter, maskW * 0.52, fs * 2.1, 0, 0, Math.PI * 2);
     ctx.clip();
 

@@ -43,6 +43,8 @@ pub fn collect_diagnostics(window_labels: Vec<String>, audio: &AudioFrame) -> Pr
         window_labels,
         audio_process_us: audio.process_us,
         audio_active: audio.active,
+        audio_endpoint: audio.endpoint_name.clone(),
+        audio_capture_latency_ms: audio.capture_latency_ms,
         os_uptime_hint_ms: current_uptime_ms(),
     }
 }

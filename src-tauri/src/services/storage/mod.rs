@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use crate::models::{
     CustomWallpaperItem, DiaryDailyPoint, DiaryEntry, DiaryStats, DiaryTopItem, InstalledTheme,
-    LyricsResult, LyricsSource, LyricsStatus,
+    InstalledVisualizer, LyricsResult, LyricsSource, LyricsStatus,
 };
 
 pub struct StorageService {
@@ -114,6 +114,16 @@ impl StorageService {
                 install_dir TEXT NOT NULL,
                 preview_path TEXT,
                 wallpaper_path TEXT,
+                installed_at_ms INTEGER NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                source TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS installed_visualizers (
+                id TEXT PRIMARY KEY,
+                manifest_json TEXT NOT NULL,
+                install_dir TEXT NOT NULL,
+                preview_path TEXT,
                 installed_at_ms INTEGER NOT NULL,
                 size_bytes INTEGER NOT NULL,
                 source TEXT NOT NULL
@@ -708,6 +718,67 @@ impl StorageService {
     pub fn remove_installed_theme(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock();
         conn.execute("DELETE FROM installed_themes WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    // ---- Installed Visualizers (.cadencevisualizer) ----
+
+    pub fn list_installed_visualizers(&self) -> Result<Vec<InstalledVisualizer>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT manifest_json, install_dir, preview_path, installed_at_ms, size_bytes, source
+             FROM installed_visualizers ORDER BY installed_at_ms DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?.max(0) as u64,
+                r.get::<_, String>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (mj, dir, prev, ts, sz, src) = row?;
+            if let Ok(manifest) = serde_json::from_str(&mj) {
+                out.push(InstalledVisualizer {
+                    manifest,
+                    install_dir: dir,
+                    preview_path: prev,
+                    installed_at_ms: ts,
+                    size_bytes: sz,
+                    source: src,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn save_installed_visualizer(&self, v: &InstalledVisualizer) -> Result<()> {
+        let conn = self.conn.lock();
+        let mj = serde_json::to_string(&v.manifest)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO installed_visualizers
+             (id, manifest_json, install_dir, preview_path, installed_at_ms, size_bytes, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                v.manifest.id,
+                mj,
+                v.install_dir,
+                v.preview_path,
+                v.installed_at_ms,
+                v.size_bytes as i64,
+                v.source
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_installed_visualizer(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM installed_visualizers WHERE id = ?1", params![id])?;
         Ok(())
     }
 }

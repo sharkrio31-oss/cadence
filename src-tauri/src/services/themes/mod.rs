@@ -334,7 +334,7 @@ pub fn validate_manifest(m: &ThemeManifest) -> Result<()> {
     Ok(())
 }
 
-fn compare_semver(a: &str, b: &str) -> i32 {
+pub(crate) fn compare_semver(a: &str, b: &str) -> i32 {
     let parse = |s: &str| -> (u32, u32, u32) {
         let mut parts = s.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
         (

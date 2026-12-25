@@ -11,6 +11,7 @@ import { audioBus } from '@/services/audioBus';
 import { WALLPAPER_SCENES } from '@/features/wallpaper/registry';
 import { LYRIC_LIVE_MODES, MOOD_PROFILES } from '@/features/lyric-live/types';
 import { LyricLiveCanvas } from '@/features/lyric-live/LyricLiveCanvas';
+import { VisualizerBrowser } from '@/features/visualizers/VisualizerBrowser';
 import { ColorField, SettingRow, SliderField, Toggle } from '@/components/ui';
 import {
   computePlaybackPositionMs,
@@ -36,6 +37,8 @@ export const LyricLivePage: React.FC = () => {
   const showToast = useAppStore((s) => s.showToast);
 
   const ll = settings.lyricLive;
+  const [tab, setTab] = useState<'studio' | 'browser'>('studio');
+  const [previewOverride, setPreviewOverride] = useState<LyricLiveSettings | null>(null);
   const [forceDemo, setForceDemo] = useState(false);
   const [previewPaused, setPreviewPaused] = useState(false);
   const [diag, setDiag] = useState({
@@ -175,7 +178,7 @@ export const LyricLivePage: React.FC = () => {
         <LyricLiveCanvas
           track={playback.track}
           lyrics={lyrics}
-          settings={ll}
+          settings={previewOverride ?? ll}
           reducedMotion={settings.general.reducedMotion}
           paused={previewPaused}
           previewDemo={effectiveDemo}
@@ -292,6 +295,40 @@ export const LyricLivePage: React.FC = () => {
         </div>
       )}
 
+      {/* Studio vs Visualizer Browser Sub-tabs */}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className={`btn btn-sm ${tab === 'studio' ? 'btn-primary' : ''}`}
+          onClick={() => {
+            setTab('studio');
+            setPreviewOverride(null);
+          }}
+        >
+          Studio Controls
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${tab === 'browser' ? 'btn-primary' : ''}`}
+          onClick={() => setTab('browser')}
+        >
+          Visualizer Browser
+        </button>
+        {previewOverride && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setPreviewOverride(null)}
+          >
+            Clear Preview ({previewOverride.mode})
+          </button>
+        )}
+      </div>
+
+      {tab === 'browser' ? (
+        <VisualizerBrowser onPreview={(cfg) => setPreviewOverride(cfg)} />
+      ) : (
+      <>
       {/* 8 Original Visual Modes */}
       <div style={{ marginBottom: 18 }}>
         <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 10, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
@@ -727,6 +764,8 @@ export const LyricLivePage: React.FC = () => {
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 };

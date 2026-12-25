@@ -175,6 +175,10 @@ pub struct AudioFrame {
     pub error: Option<String>,
     #[serde(default)]
     pub process_us: u64,
+    #[serde(default)]
+    pub endpoint_name: Option<String>,
+    #[serde(default)]
+    pub capture_latency_ms: f32,
 }
 
 impl Default for AudioFrame {
@@ -191,6 +195,8 @@ impl Default for AudioFrame {
             active: false,
             error: None,
             process_us: 0,
+            endpoint_name: None,
+            capture_latency_ms: 0.0,
         }
     }
 }
@@ -204,7 +210,49 @@ pub struct ProcessDiagnostics {
     pub window_labels: Vec<String>,
     pub audio_process_us: u64,
     pub audio_active: bool,
+    #[serde(default)]
+    pub audio_endpoint: Option<String>,
+    #[serde(default)]
+    pub audio_capture_latency_ms: f32,
     pub os_uptime_hint_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuInfo {
+    pub name: String,
+    pub driver_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioEndpointSummary {
+    pub name: String,
+    pub is_default_console: bool,
+    pub is_default_multimedia: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentInfo {
+    pub os_name: String,
+    pub os_version: String,
+    pub build_number: u32,
+    pub ubr: u32,
+    pub edition: String,
+    pub architecture: String,
+    pub is_windows_11: bool,
+    pub app_version: String,
+    pub tauri_version: String,
+    pub webview2_version: String,
+    pub gpus: Vec<GpuInfo>,
+    pub displays: Vec<MonitorInfo>,
+    pub audio_endpoints: Vec<AudioEndpointSummary>,
+    pub workerw_topology: String,
+    pub wallpaper_host_mode: String,
+    pub media_session_count: usize,
+    pub media_apps: Vec<String>,
+    pub has_playing_session: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -289,6 +337,79 @@ pub struct ThemeCatalogEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct VisualizerManifest {
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub description: String,
+    pub version: String,
+    pub base_mode: String, // constellation | flow | kinetic | particle | spiral | ink | horizon | orbit
+    #[serde(default)]
+    pub preview_image: Option<String>,
+    #[serde(default = "default_visualizer_category")]
+    pub category: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub license: String,
+    #[serde(default)]
+    pub license_url: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub checksums: std::collections::HashMap<String, String>,
+    #[serde(default = "default_min_version")]
+    pub min_cadence_version: String,
+    #[serde(default)]
+    pub recommended_fps: Option<u32>,
+    pub config: serde_json::Value,
+}
+
+fn default_visualizer_category() -> String {
+    "Community".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledVisualizer {
+    pub manifest: VisualizerManifest,
+    pub install_dir: String,
+    pub preview_path: Option<String>,
+    pub installed_at_ms: i64,
+    pub size_bytes: u64,
+    pub source: String, // "local" | "remote"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualizerCatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub description: String,
+    pub version: String,
+    pub base_mode: String,
+    pub category: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub license: String,
+    #[serde(default)]
+    pub preview_url: Option<String>,
+    pub download_url: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default = "default_min_version")]
+    pub min_cadence_version: String,
+    #[serde(default)]
+    pub config: serde_json::Value,
+    #[serde(default)]
+    pub featured: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AudioSessionInfo {
     pub id: String,
     pub pid: u32,
@@ -317,6 +438,8 @@ pub struct MonitorInfo {
     pub work_height: i32,
     pub scale_factor: f64,
     pub is_primary: bool,
+    #[serde(default)]
+    pub refresh_rate_hz: u32,
     pub brightness_supported: bool,
     pub brightness_method: String,
     pub brightness: Option<u32>,

@@ -217,12 +217,14 @@ describe('LyricLiveEngine playback, seeking, audio reactivity & all 8 modes', ()
     expect(engine.getTelemetry().activeLineIdx).toBe(-1);
 
     // Line 0 (at 2.0s)
-    engine.render(ctx, 1280, 720, 0.016, { track, lyrics, settings, audio, nowMs: 3_000, reducedMotion: false, previewDemo: false });
+    const line0Track = makeTrack({ positionMs: 2_000, positionUpdatedAtMs: 3_000, status: 'playing' });
+    engine.render(ctx, 1280, 720, 0.016, { track: line0Track, lyrics, settings, audio, nowMs: 3_000, reducedMotion: false, previewDemo: false });
     expect(engine.getTelemetry().activeLineIdx).toBe(0);
     expect(engine.getTelemetry().activeLineText).toBe('First line here');
 
     // Line 2 (at 11.0s)
-    engine.render(ctx, 1280, 720, 0.016, { track, lyrics, settings, audio, nowMs: 12_000, reducedMotion: false, previewDemo: false });
+    const line2Track = makeTrack({ positionMs: 11_000, positionUpdatedAtMs: 12_000, status: 'playing' });
+    engine.render(ctx, 1280, 720, 0.016, { track: line2Track, lyrics, settings, audio, nowMs: 12_000, reducedMotion: false, previewDemo: false });
     expect(engine.getTelemetry().activeLineIdx).toBe(2);
     expect(engine.getTelemetry().activeLineText).toBe('Third line glowing');
 

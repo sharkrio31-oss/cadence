@@ -111,6 +111,8 @@ export interface AudioFrame {
   active: boolean;
   error: string | null;
   processUs?: number;
+  endpointName?: string | null;
+  captureLatencyMs?: number;
 }
 
 export interface ProcessDiagnostics {
@@ -120,7 +122,41 @@ export interface ProcessDiagnostics {
   windowLabels: string[];
   audioProcessUs: number;
   audioActive: boolean;
+  audioEndpoint?: string | null;
+  audioCaptureLatencyMs?: number;
   osUptimeHintMs: number;
+}
+
+export interface GpuInfo {
+  name: string;
+  driverVersion: string;
+}
+
+export interface AudioEndpointSummary {
+  name: string;
+  isDefaultConsole: boolean;
+  isDefaultMultimedia: boolean;
+}
+
+export interface EnvironmentInfo {
+  osName: string;
+  osVersion: string;
+  buildNumber: number;
+  ubr: number;
+  edition: string;
+  architecture: string;
+  isWindows11: boolean;
+  appVersion: string;
+  tauriVersion: string;
+  webview2Version: string;
+  gpus: GpuInfo[];
+  displays: MonitorInfo[];
+  audioEndpoints: AudioEndpointSummary[];
+  workerwTopology: string;
+  wallpaperHostMode: string;
+  mediaSessionCount: number;
+  mediaApps: string[];
+  hasPlayingSession: boolean;
 }
 
 export interface ThemeManifest {
@@ -172,6 +208,54 @@ export interface ThemeCatalogEntry {
   trending: boolean;
 }
 
+export interface VisualizerManifest {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  version: string;
+  baseMode: LyricLiveModeId;
+  previewImage?: string | null;
+  category: string;
+  tags: string[];
+  license: string;
+  licenseUrl?: string | null;
+  sourceUrl?: string | null;
+  checksums: Record<string, string>;
+  minCadenceVersion: string;
+  recommendedFps?: number | null;
+  config: Partial<LyricLiveSettings>;
+}
+
+export interface InstalledVisualizer {
+  manifest: VisualizerManifest;
+  installDir: string;
+  previewPath: string | null;
+  installedAtMs: number;
+  sizeBytes: number;
+  source: string;
+}
+
+export interface VisualizerCatalogEntry {
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  version: string;
+  baseMode: LyricLiveModeId;
+  category: string;
+  tags: string[];
+  license: string;
+  previewUrl?: string | null;
+  downloadUrl: string;
+  sizeBytes: number;
+  sha256?: string | null;
+  minCadenceVersion: string;
+  config: Partial<LyricLiveSettings>;
+  featured: boolean;
+}
+
 export type IslandMaterial = 'glass' | 'frosted' | 'solid' | 'album-tint';
 
 export interface AudioSessionInfo {
@@ -200,6 +284,7 @@ export interface MonitorInfo {
   workHeight: number;
   scaleFactor: number;
   isPrimary: boolean;
+  refreshRateHz?: number;
   brightnessSupported: boolean;
   brightnessMethod: string;
   brightness: number | null;
@@ -413,6 +498,8 @@ export interface LyricLiveSettings {
   adaptiveQuality: boolean;
   showTrackInfo: boolean;
   showArtworkCore: boolean;
+  activeVisualizerId?: string | null;
+  visualizerCatalogUrl?: string;
 }
 
 export interface AppSettings {
@@ -421,6 +508,7 @@ export interface AppSettings {
     reducedMotion: boolean;
     minimizeToTray: boolean;
     language: string;
+    showDiagHud?: boolean;
   };
   music: {
     preferredSessionId: string | null;
@@ -570,6 +658,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     reducedMotion: false,
     minimizeToTray: true,
     language: 'en',
+    showDiagHud: false,
   },
   music: {
     preferredSessionId: null,
@@ -724,5 +813,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     adaptiveQuality: true,
     showTrackInfo: true,
     showArtworkCore: true,
+    activeVisualizerId: null,
+    visualizerCatalogUrl: '',
   },
 };

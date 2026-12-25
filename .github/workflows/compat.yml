@@ -1,0 +1,35 @@
+name: Windows 10/11 Compatibility CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+jobs:
+  compat-matrix:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            label: Windows Server 2022 (Win10-class shell)
+          - os: windows-2025
+            label: Windows Server 2025 (Win11 24H2-class build 26100+)
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend deps
+        run: npm ci
+      - name: Frontend unit tests
+        run: npm test
+      - name: TypeScript check and Vite production build
+        run: npm run build
+      - name: Rust unit tests (incl. WorkerW, PositionTracker, visualizers)
+        working-directory: src-tauri
+        run: cargo test --lib

@@ -11,8 +11,6 @@ import { WallpaperCanvas } from '@/features/wallpaper/WallpaperCanvas';
 import { LyricLiveCanvas } from '@/features/lyric-live/LyricLiveCanvas';
 import { LyricRenderer } from '@/features/lyrics/LyricRenderer';
 
-const SHOW_DIAG_HUD = true;
-
 export const WallpaperWindow: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
   const playback = useAppStore((s) => s.playback);
@@ -20,6 +18,7 @@ export const WallpaperWindow: React.FC = () => {
   const customWallpapers = useAppStore((s) => s.customWallpapers);
   const [fsPaused, setFsPaused] = useState(false);
   const [hud, setHud] = useState('');
+  const showDiagHud = Boolean(settings.general.showDiagHud);
 
   // Only drive React-level playback clock when the legacy separate LyricRenderer is used.
   // LyricLiveCanvas advances its own clock internally with zero React re-renders.
@@ -44,9 +43,12 @@ export const WallpaperWindow: React.FC = () => {
     return () => window.clearInterval(id);
   }, [settings.wallpaper.pauseOnFullscreen]);
 
-  // Temporary on-screen diagnostic HUD inside the actual WorkerW window
+  // Optional on-screen diagnostic HUD inside the actual WorkerW window (toggled in Diagnostics)
   useEffect(() => {
-    if (!SHOW_DIAG_HUD) return;
+    if (!showDiagHud) {
+      setHud('');
+      return;
+    }
     const id = window.setInterval(() => {
       const s = useAppStore.getState();
       const a = audioBus.get();
@@ -61,14 +63,14 @@ export const WallpaperWindow: React.FC = () => {
         `[DIAG HUD] mode=${s.settings.lyricLive.enabled ? `LL:${s.settings.lyricLive.mode}` : `WP:${s.settings.wallpaper.activeId}`} ` +
         `hid=${document.hidden} fsP=${fsPaused} customN=${s.customWallpapers.length}\n` +
         `fps=${sc?.fps ?? 0} raf=${sc?.rafCallbacksPerSec ?? 0} q=${sc?.qualityScale ?? 1} susp=${sc?.suspended ?? false}\n` +
-        `aud=${a.active ? (a.isSynthetic ? 'SYN' : 'WASAPI') : 'OFF'} age=${age >= 0 ? Math.round(age) : -1}ms ` +
+        `aud=${a.active ? (a.isSynthetic ? 'SYN' : 'WASAPI') : 'OFF'} ep='${a.endpointName ?? '-'}' age=${age >= 0 ? Math.round(age) : -1}ms ` +
         `rms=${a.rms.toFixed(2)} b=${a.bass.toFixed(2)} m=${a.mid.toFixed(2)} h=${a.high.toFixed(2)} beat=${a.beat ? 'Y' : 'n'}\n` +
         `trk='${tr?.title ?? '-'}' st=${tr?.status ?? '-'} pos=${Math.round(pMs)}/${tr?.durationMs ?? 0}ms\n` +
         `lyr=${ly?.status ?? 'null'} n=${lines.length} idx=${idx} txt='${lines[idx]?.text?.slice(0, 36) ?? ''}'`;
       setHud(txt);
     }, 500);
     return () => window.clearInterval(id);
-  }, [fsPaused]);
+  }, [fsPaused, showDiagHud]);
 
   const activeId = settings.wallpaper.activeId;
   const customItem = customWallpapers.find((c) => c.id === activeId);
@@ -160,7 +162,7 @@ export const WallpaperWindow: React.FC = () => {
         </>
       )}
 
-      {SHOW_DIAG_HUD && hud && (
+      {showDiagHud && hud && (
         <pre
           style={{
             position: 'fixed',

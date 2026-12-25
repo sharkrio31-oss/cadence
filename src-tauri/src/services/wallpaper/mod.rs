@@ -8,6 +8,7 @@ use crate::models::{AppCapabilities, TaskbarAppearanceStatus};
 /// on exit or Explorer restart without breaking the Windows shell.
 pub struct WallpaperHostService {
     attached: Arc<Mutex<HashMap<String, isize>>>,
+    host_mode: Arc<Mutex<String>>,
     taskbar_mode: Arc<Mutex<String>>,
 }
 
@@ -15,12 +16,31 @@ impl WallpaperHostService {
     pub fn new() -> Self {
         Self {
             attached: Arc::new(Mutex::new(HashMap::new())),
+            host_mode: Arc::new(Mutex::new("stopped".to_string())),
             taskbar_mode: Arc::new(Mutex::new("default".to_string())),
         }
     }
 
+    pub fn get_host_mode(&self) -> String {
+        self.host_mode.lock().clone()
+    }
+
+    pub fn probe_topology() -> String {
+        #[cfg(windows)]
+        {
+            win_wallpaper::probe_topology()
+        }
+        #[cfg(not(windows))]
+        {
+            "unsupported".to_string()
+        }
+    }
+
     /// Safely embeds a WebView window handle behind desktop icons using WorkerW.
-    /// Falls back cleanly to `HWND_BOTTOM` if WorkerW cannot be obtained.
+    /// Supports both:
+    /// - Windows 10 & Windows 11 21H2–23H2: top-level sibling `WorkerW` behind icon-hosting window
+    /// - Windows 11 24H2 (build 26100+): raised-desktop child `WorkerW` inside `Progman` below `SHELLDLL_DefView`
+    /// Falls back cleanly to `HWND_BOTTOM` if neither topology is available.
     pub fn attach_behind_icons(
         &self,
         key: &str,
@@ -34,6 +54,7 @@ impl WallpaperHostService {
         {
             let mode = win_wallpaper::attach(hwnd_raw, screen_x, screen_y, width, height)?;
             self.attached.lock().insert(key.to_string(), hwnd_raw);
+            *self.host_mode.lock() = mode.clone();
             Ok(mode)
         }
         #[cfg(not(windows))]
@@ -50,6 +71,9 @@ impl WallpaperHostService {
             #[cfg(not(windows))]
             let _ = hwnd_raw;
         }
+        if self.attached.lock().is_empty() {
+            *self.host_mode.lock() = "stopped".to_string();
+        }
     }
 
     pub fn detach_all(&self) {
@@ -60,6 +84,7 @@ impl WallpaperHostService {
         }
         #[cfg(not(windows))]
         let _ = handles;
+        *self.host_mode.lock() = "stopped".to_string();
     }
 
     pub fn is_fullscreen_app_active(&self) -> bool {
@@ -214,7 +239,7 @@ mod win_wallpaper {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::UI::Shell::{
-        SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
+        SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, FindWindowExW, FindWindowW, GetSystemMetrics, GetWindowLongPtrW,
@@ -252,37 +277,71 @@ mod win_wallpaper {
         BOOL(1)
     }
 
-    fn locate_workerw() -> Option<HWND> {
-        unsafe {
-            let progman_cls = wide("Progman");
-            let progman = FindWindowW(PCWSTR(progman_cls.as_ptr()), None).ok()?;
-            if progman.0.is_null() {
-                return None;
-            }
-            // Classic safe message asking Explorer to spawn WorkerW behind icons
-            let mut result: usize = 0;
-            let _ = SendMessageTimeoutW(
-                progman,
-                0x052C,
-                WPARAM(0xD),
-                LPARAM(0x1),
-                SMTO_NORMAL,
-                1000,
-                Some(&mut result),
-            );
-            let _ = SendMessageTimeoutW(progman, WM_NULL, WPARAM(0), LPARAM(0), SMTO_NORMAL, 250, None);
+    enum WorkerWTarget {
+        /// Classic Win10 / Win11 21H2–23H2 top-level sibling WorkerW
+        Sibling(HWND),
+        /// Windows 11 24H2+ (build 26100+) raised desktop: both SHELLDLL_DefView
+        /// and WorkerW are children of Progman.
+        ProgmanChild { progman: HWND, def_view: HWND },
+    }
 
-            let mut worker_raw: isize = 0;
-            let _ = EnumWindows(
-                Some(find_workerw_cb),
-                LPARAM(&mut worker_raw as *mut _ as isize),
-            );
-            if worker_raw != 0 {
-                Some(HWND(worker_raw as *mut _))
-            } else {
-                None
+    unsafe fn locate_workerw() -> Option<WorkerWTarget> {
+        let progman_cls = wide("Progman");
+        let progman = FindWindowW(PCWSTR(progman_cls.as_ptr()), None).ok()?;
+        if progman.0.is_null() {
+            return None;
+        }
+        // Safe documented message asking Explorer to split desktop wallpaper layer behind icons
+        let mut result: usize = 0;
+        let _ = SendMessageTimeoutW(
+            progman,
+            0x052C,
+            WPARAM(0xD),
+            LPARAM(0x1),
+            SMTO_NORMAL,
+            1000,
+            Some(&mut result),
+        );
+        let _ = SendMessageTimeoutW(progman, WM_NULL, WPARAM(0), LPARAM(0), SMTO_NORMAL, 250, None);
+
+        // 1. Check classic top-level sibling WorkerW (Win10 / Win11 21H2–23H2)
+        let mut worker_raw: isize = 0;
+        let _ = EnumWindows(
+            Some(find_workerw_cb),
+            LPARAM(&mut worker_raw as *mut _ as isize),
+        );
+        if worker_raw != 0 {
+            return Some(WorkerWTarget::Sibling(HWND(worker_raw as *mut _)));
+        }
+
+        // 2. Windows 11 24H2+ raised-desktop check: SHELLDLL_DefView directly under Progman
+        let shelldll = wide("SHELLDLL_DefView");
+        if let Ok(def_view) = FindWindowExW(progman, HWND(std::ptr::null_mut()), PCWSTR(shelldll.as_ptr()), None) {
+            if !def_view.0.is_null() {
+                return Some(WorkerWTarget::ProgmanChild { progman, def_view });
             }
         }
+        None
+    }
+
+    pub fn probe_topology() -> String {
+        unsafe {
+            match locate_workerw() {
+                Some(WorkerWTarget::Sibling(_)) => "win10-sibling".to_string(),
+                Some(WorkerWTarget::ProgmanChild { .. }) => "win11-progman-child".to_string(),
+                None => "none".to_string(),
+            }
+        }
+    }
+
+    /// Computes child coordinates relative to parent origin (handles negative monitor offsets cleanly).
+    pub(crate) fn compute_local_coords(
+        screen_x: i32,
+        screen_y: i32,
+        parent_left: i32,
+        parent_top: i32,
+    ) -> (i32, i32) {
+        (screen_x - parent_left, screen_y - parent_top)
     }
 
     pub fn attach(
@@ -292,14 +351,24 @@ mod win_wallpaper {
         width: i32,
         height: i32,
     ) -> Result<String, String> {
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
         let hwnd = HWND(hwnd_raw as *mut _);
         unsafe {
-            if let Some(workerw) = locate_workerw() {
-                // Convert virtual screen coords into WorkerW client-origin coordinates
-                let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-                let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-                let local_x = screen_x - vx;
-                let local_y = screen_y - vy;
+            if let Some(target) = locate_workerw() {
+                let (parent, insert_after, label) = match target {
+                    WorkerWTarget::Sibling(w) => (w, HWND(std::ptr::null_mut()), "workerw"),
+                    WorkerWTarget::ProgmanChild { progman, def_view } => {
+                        (progman, def_view, "workerw-progman-child")
+                    }
+                };
+
+                let mut pr = RECT::default();
+                let (parent_left, parent_top) = if GetWindowRect(parent, &mut pr).is_ok() {
+                    (pr.left, pr.top)
+                } else {
+                    (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN))
+                };
+                let (local_x, local_y) = compute_local_coords(screen_x, screen_y, parent_left, parent_top);
 
                 let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
                 let new_style = (style & !((WS_CAPTION.0 | WS_THICKFRAME.0 | WS_POPUP.0) as isize))
@@ -309,11 +378,13 @@ mod win_wallpaper {
                 let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | (WS_EX_TOOLWINDOW.0 as isize));
 
-                let prev = SetParent(hwnd, workerw);
+                let prev = SetParent(hwnd, parent);
                 if prev.is_ok() {
+                    // For Win11 24H2 ProgmanChild, insert directly AFTER SHELLDLL_DefView
+                    // in Z-order so desktop icons stay cleanly above the live wallpaper!
                     let _ = SetWindowPos(
                         hwnd,
-                        HWND(std::ptr::null_mut()),
+                        insert_after,
                         local_x,
                         local_y,
                         width,
@@ -321,11 +392,11 @@ mod win_wallpaper {
                         SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
                     );
                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                    return Ok("workerw".to_string());
+                    return Ok(label.to_string());
                 }
             }
 
-            // Safe fallback: bottom-most borderless window if WorkerW fails
+            // Safe fallback: bottom-most borderless window if neither WorkerW topology exists
             let _ = SetWindowPos(
                 hwnd,
                 HWND_BOTTOM,
@@ -502,5 +573,22 @@ mod win_taskbar {
                 },
             }
         }
+    }
+}
+
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::win_wallpaper::compute_local_coords;
+
+    #[test]
+    fn test_compute_local_coords_mixed_monitors() {
+        // Primary monitor at (0,0) on single display
+        assert_eq!(compute_local_coords(0, 0, 0, 0), (0, 0));
+        // Secondary monitor to the LEFT (-1920, 0) with virtual origin (-1920, 0)
+        assert_eq!(compute_local_coords(-1920, 0, -1920, 0), (0, 0));
+        assert_eq!(compute_local_coords(0, 0, -1920, 0), (1920, 0));
+        // Vertically stacked display with negative top offset
+        assert_eq!(compute_local_coords(0, 0, 0, -1080), (0, 1080));
     }
 }

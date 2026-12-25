@@ -10,7 +10,9 @@ import type {
   CustomWallpaperItem,
   DiaryEntry,
   DiaryStats,
+  EnvironmentInfo,
   InstalledTheme,
+  InstalledVisualizer,
   KeyboardTickEvent,
   LyricsResult,
   LyricsSearchCandidate,
@@ -20,6 +22,8 @@ import type {
   TaskbarAppearanceStatus,
   ThemeCatalogEntry,
   ThemeManifest,
+  VisualizerCatalogEntry,
+  VisualizerManifest,
   WeatherForecast,
 } from '@/types';
 
@@ -90,6 +94,9 @@ export const ipc = {
       isSynthetic: false,
       active: false,
       error: null,
+      processUs: 0,
+      endpointName: null,
+      captureLatencyMs: 0,
     }),
   configureAudio: (cfg: {
     enabled: boolean;
@@ -242,6 +249,27 @@ export const ipc = {
       audioActive: false,
       osUptimeHintMs: 0,
     }),
+  getEnvironmentInfo: () =>
+    safeInvoke<EnvironmentInfo>('get_environment_info', undefined, {
+      osName: 'Browser Preview',
+      osVersion: 'n/a',
+      buildNumber: 0,
+      ubr: 0,
+      edition: 'n/a',
+      architecture: 'x64',
+      isWindows11: false,
+      appVersion: '1.2.2',
+      tauriVersion: '2',
+      webview2Version: 'n/a',
+      gpus: [],
+      displays: [],
+      audioEndpoints: [],
+      workerwTopology: 'unsupported',
+      wallpaperHostMode: 'stopped',
+      mediaSessionCount: 0,
+      mediaApps: [],
+      hasPlayingSession: false,
+    }),
   diagLog: (tag: string, msg: string) =>
     safeInvoke<void>('diag_log', { tag, msg }, undefined).catch(() => {}),
   backupSettings: (reason: string) =>
@@ -259,6 +287,23 @@ export const ipc = {
     safeInvoke<number>('export_theme_package', { manifest, outPath }),
   fetchThemeCatalog: (url: string) =>
     safeInvoke<ThemeCatalogEntry[]>('fetch_theme_catalog', { url }, []),
+
+  // Visualizer Ecosystem (.cadencevisualizer)
+  listInstalledVisualizers: () =>
+    safeInvoke<InstalledVisualizer[]>('list_installed_visualizers', undefined, []),
+  installVisualizerFile: (filePath: string) =>
+    safeInvoke<InstalledVisualizer>('install_visualizer_file', { filePath }),
+  installVisualizerUrl: (url: string, expectedSha256?: string | null) =>
+    safeInvoke<InstalledVisualizer>('install_visualizer_url', {
+      url,
+      expectedSha256: expectedSha256 ?? null,
+    }),
+  uninstallVisualizer: (visualizerId: string) =>
+    safeInvoke<void>('uninstall_visualizer', { visualizerId }, undefined),
+  exportVisualizerPackage: (manifest: VisualizerManifest, outPath: string) =>
+    safeInvoke<number>('export_visualizer_package', { manifest, outPath }),
+  fetchVisualizerCatalog: (url: string) =>
+    safeInvoke<VisualizerCatalogEntry[]>('fetch_visualizer_catalog', { url }, []),
 
   // Events
   listen: async <T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> => {

@@ -7,9 +7,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::events::{EVT_DIARY_UPDATED, EVT_LYRICS_UPDATED, EVT_SETTINGS_CHANGED};
 use crate::models::{
     AppCapabilities, AudioFrame, AudioSessionInfo, BluetoothDeviceInfo, CitySearchResult,
-    CustomWallpaperItem, DiaryEntry, DiaryStats, InstalledTheme, KeyboardTickEvent, LyricsResult,
-    LyricsSearchCandidate, MonitorInfo, PlaybackState, ProcessDiagnostics, TaskbarAppearanceStatus,
-    ThemeCatalogEntry, ThemeManifest, WeatherForecast,
+    CustomWallpaperItem, DiaryEntry, DiaryStats, EnvironmentInfo, InstalledTheme,
+    InstalledVisualizer, KeyboardTickEvent, LyricsResult, LyricsSearchCandidate, MonitorInfo,
+    PlaybackState, ProcessDiagnostics, TaskbarAppearanceStatus, ThemeCatalogEntry, ThemeManifest,
+    VisualizerCatalogEntry, VisualizerManifest, WeatherForecast,
 };
 use crate::services::audio::{AudioConfig, AudioService};
 use crate::services::audio_sessions;
@@ -21,6 +22,7 @@ use crate::services::lyrics::LyricsService;
 use crate::services::media::MediaService;
 use crate::services::storage::StorageService;
 use crate::services::themes::ThemeService;
+use crate::services::visualizers::VisualizerService;
 use crate::services::wallpaper::{detect_capabilities, WallpaperHostService};
 use crate::services::weather::WeatherService;
 use crate::windows as win_mgr;
@@ -34,6 +36,7 @@ pub struct AppState {
     pub wallpaper_host: Arc<WallpaperHostService>,
     pub keyboard: Arc<KeyboardService>,
     pub themes: Arc<ThemeService>,
+    pub visualizers: Arc<VisualizerService>,
 }
 
 // ---- Playback / Media ----
@@ -115,6 +118,13 @@ pub async fn get_lyrics(
     );
     let _ = app.emit(EVT_LYRICS_UPDATED, &res);
     Ok(res)
+}
+
+#[tauri::command]
+pub fn get_environment_info(state: State<'_, AppState>) -> EnvironmentInfo {
+    let pb = state.media.get_state();
+    let mode = state.wallpaper_host.get_host_mode();
+    crate::services::env_info::collect_environment_info(&pb, &mode)
 }
 
 #[tauri::command]
@@ -631,4 +641,72 @@ pub async fn fetch_theme_catalog(
     url: String,
 ) -> Result<Vec<ThemeCatalogEntry>, String> {
     state.themes.fetch_catalog(&url).await.map_err(|e| e.to_string())
+}
+
+// ---- Visualizer Ecosystem (.cadencevisualizer) ----
+
+#[tauri::command]
+pub fn list_installed_visualizers(
+    state: State<'_, AppState>,
+) -> Result<Vec<InstalledVisualizer>, String> {
+    state.visualizers.list_installed().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn install_visualizer_file(
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<InstalledVisualizer, String> {
+    state
+        .visualizers
+        .install_from_file(std::path::Path::new(&file_path), "local")
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn install_visualizer_url(
+    state: State<'_, AppState>,
+    url: String,
+    expected_sha256: Option<String>,
+) -> Result<InstalledVisualizer, String> {
+    state
+        .visualizers
+        .install_from_url(&url, expected_sha256.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn uninstall_visualizer(
+    state: State<'_, AppState>,
+    visualizer_id: String,
+) -> Result<(), String> {
+    state
+        .visualizers
+        .uninstall(&visualizer_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn export_visualizer_package(
+    state: State<'_, AppState>,
+    manifest: VisualizerManifest,
+    out_path: String,
+) -> Result<u64, String> {
+    state
+        .visualizers
+        .export_package(&manifest, std::path::Path::new(&out_path))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn fetch_visualizer_catalog(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<Vec<VisualizerCatalogEntry>, String> {
+    state
+        .visualizers
+        .fetch_catalog(&url)
+        .await
+        .map_err(|e| e.to_string())
 }

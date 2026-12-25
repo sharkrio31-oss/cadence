@@ -579,17 +579,24 @@ mod win_media {
                 if let Some((title, artist, album, dur)) = current_track_info {
                     let meta = (title.clone(), artist.clone(), album.clone());
                     let meta_changed = last_track_meta.as_ref() != Some(&meta);
-                    if meta_changed {
+                    let dur_jumped = last_track_dur_ms > 0 && dur > 0 && dur.abs_diff(last_track_dur_ms) > 1_000;
+                    if meta_changed || (!meta_changed && dur_jumped && pending_meta_since.is_none()) {
                         last_track_meta = Some(meta);
                         pending_meta_since = Some(Instant::now());
                     }
 
-                    // Defer lookup up to 900ms if metadata just changed while duration still
-                    // equals the previous song's duration (or 0).
+                    // Defer lookup up to 900ms if:
+                    // (a) title/artist changed while duration still equals previous song's duration (or 0), OR
+                    // (b) duration jumped abruptly (>1s) before title/artist updated (Spotify auto-advance quirk!).
                     let suspicious_dur = pending_meta_since
                         .map(|ts| {
-                            ts.elapsed() < Duration::from_millis(900)
-                                && (dur == 0 || (last_track_dur_ms > 0 && dur.abs_diff(last_track_dur_ms) < 500))
+                            let waiting = ts.elapsed() < Duration::from_millis(900);
+                            waiting
+                                && ((meta_changed
+                                    && (dur == 0
+                                        || (last_track_dur_ms > 0
+                                            && dur.abs_diff(last_track_dur_ms) < 500)))
+                                    || (!meta_changed && dur_jumped))
                         })
                         .unwrap_or(false);
 

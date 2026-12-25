@@ -176,6 +176,8 @@ impl AudioAnalyzer {
             active: true,
             error: None,
             process_us: 0,
+            endpoint_name: None,
+            capture_latency_ms: 0.0,
         }
     }
 }
