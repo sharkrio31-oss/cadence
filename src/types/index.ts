@@ -602,7 +602,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     enabled: false,
     activeId: 'neon-ocean',
     monitorId: null,
-    fpsLimit: 30,
+    fpsLimit: 60,
     adaptiveQuality: true,
     pauseOnFullscreen: true,
     perScene: {},

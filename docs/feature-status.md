@@ -1,15 +1,18 @@
-# Feature Implementation & Verification Status — Cadence 1.1.0
+# Feature Implementation & Verification Status — Cadence 1.2.0
 
 Verified on **Windows 10 Pro 22H2 (build 19045.6466)**, Intel i7-3770, 16 GB RAM, GTX 1660, 1920×1080 @ 240Hz (96 DPI / 100% scaling).
 
-## Performance Baseline vs Cadence 1.1.0
+## Performance Progression
 
-| Metric | v1.0.0 Baseline (Overview + Island) | v1.1.0 (Overview + Island) | v1.1.0 (All 4 Overlays Active) |
+See full benchmark matrix and WebView2 GPU details in [performance.md](performance.md).
+
+| Configuration | v1.0.0 | v1.1.0 | **v1.2.0** |
 |---|---:|---:|---:|
-| Main Process WorkingSet | `33.76 MiB` | `34.30 MiB` | `35.85 MiB` |
-| WebView2 Processes | `7` (`378.27 MiB`) | `7` (`382.70 MiB`) | `9` (`515.78 MiB`) |
-| Main Process CPU | `0.016s / 3s` | `0.047s / 3s` | `0.266s / 4s` |
-| WebView2 Total CPU | **`1.594s / 3s`** (~53% of 1 core) | **`0.891s / 3s`** (~29% of 1 core, **-44%**) | `3.375s / 4s` (~84% of 1 core; unthrottled 240Hz RAF in `BeatGlowOverlay` is the next optimization target) |
+| Main Only | — | — | Main `41.92 MiB` (`3.1%` core), WV `336.18 MiB` (`18.6%` core) |
+| Main + Island | WV `53.1%` core | WV `29.7%` core | WV **`26.7%` core** (**-49.7% vs v1.0.0**) |
+| Wallpaper (60fps) + BeatGlow | — | — | Main `35.68 MiB` (`2.2%`), WV `418.45 MiB` (`60.9%` core) |
+| All 4 Overlays (60fps) | — | WV `84.4%` core (`515.78 MiB`) | WV **`63.7%` core** (**-24.5% CPU, -33.7 MiB RAM vs v1.1.0**) |
+| WebView2 GPU Process | Unverified | Unverified | **`HW-GPU` (`--type=gpu-process`, 0 crashes)** |
 
 ## Feature Matrix
 

@@ -11,6 +11,7 @@ export function useAudioMetrics(intervalMs = 200): AudioFrame {
 
   useEffect(() => {
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       setFrame(audioBus.get());
     }, intervalMs);
     return () => window.clearInterval(id);

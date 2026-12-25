@@ -15,6 +15,7 @@ export function usePlaybackClock(track: Track | null, intervalMs = 80): number {
       return;
     }
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       setPos(computePlaybackPositionMs(track));
     }, intervalMs);
     return () => window.clearInterval(id);

@@ -3,31 +3,33 @@ import type { AudioFrame, ColorPalette, WallpaperSceneConfig, WallpaperSceneId }
 import { DEFAULT_SCENE_CONFIG } from '@/types';
 import { audioBus } from '@/services/audioBus';
 import { perfMonitor } from '@/services/perfMonitor';
+import { createFrameScheduler, type FrameScheduler } from '@/utils/frameScheduler';
 import { resolveScenePalette, SCENE_RENDERERS } from './scenes';
 
 interface WallpaperCanvasProps {
   sceneId: string;
   config?: WallpaperSceneConfig;
-  audio?: AudioFrame; // Optional fallback; reads directly from audioBus for zero React re-renders
+  audio?: AudioFrame;
   albumPalette?: ColorPalette;
   isPlaying: boolean;
   fpsLimit?: number;
   adaptiveQuality?: boolean;
   paused?: boolean;
   reducedMotion?: boolean;
-  staticSnapshot?: boolean; // Renders one crisp poster frame and stops (cuts gallery CPU ~90%)
+  staticSnapshot?: boolean;
   perfId?: string;
   className?: string;
   style?: React.CSSProperties;
 }
 
 /**
- * Hardware-friendly procedural live wallpaper renderer:
- * - Zero React re-renders on audio frames (reads `audioBus.get()` inside RAF)
+ * Hardware-friendly procedural live wallpaper renderer (Cadence 1.2):
+ * - Deadline-based timer-gated + one-shot RAF scheduler (ZERO 240Hz skip-loop wakeups!)
+ * - Zero React re-renders on audio frames (reads `audioBus.get()` inside onFrame)
  * - Zero `getBoundingClientRect()` calls inside animation loop (cached by ResizeObserver)
- * - Adaptive quality scale (0.65 / 0.85 / 1.0) when render time exceeds frame budget
- * - Automatically pauses when tab/window is hidden (`visibilitychange`) or fullscreen active
- * - Optional `staticSnapshot` mode for inactive gallery cards
+ * - Smart adaptive quality based on actual renderMs, P95 frame time, jitter & dropped frames
+ * - Automatic suspend when hidden, paused, or inactive
+ * - Static snapshot poster mode for non-hovered gallery cards
  */
 export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
   sceneId,
@@ -35,7 +37,7 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
   audio,
   albumPalette,
   isPlaying,
-  fpsLimit = 30,
+  fpsLimit = 60,
   adaptiveQuality = true,
   paused = false,
   reducedMotion = false,
@@ -45,6 +47,7 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
   style,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const schedulerRef = useRef<FrameScheduler | null>(null);
   const audioFallbackRef = useRef(audio);
   const propsRef = useRef({
     config,
@@ -73,6 +76,16 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
     perfId,
   };
 
+  // Update target FPS & pause state dynamically without recreating canvas/scheduler
+  useEffect(() => {
+    const sched = schedulerRef.current;
+    if (!sched) return;
+    const effFps = reducedMotion ? 12 : Math.max(8, Math.min(120, fpsLimit));
+    sched.setTargetFps(effFps);
+    if (paused) sched.pause();
+    else sched.resume();
+  }, [fpsLimit, paused, reducedMotion]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -80,20 +93,16 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
     if (!ctx) return;
 
     const state: Record<string, any> = {};
-    let rafId = 0;
-    let lastTs = performance.now();
-    let simTime = 3.2; // Start at an aesthetically composed frame
+    let simTime = 3.2;
     let smoothBass = 0.25;
     let smoothMid = 0.2;
     let smoothHigh = 0.15;
     let smoothBeat = 0.1;
 
-    // Cached layout metrics (NO getBoundingClientRect inside tick!)
     let viewW = Math.max(1, canvas.clientWidth || 320);
     let viewH = Math.max(1, canvas.clientHeight || 180);
     let qualityScale = 1.0;
 
-    // Cached palette to avoid per-frame object allocations
     let cachedPalKey = '';
     let cachedPal = resolveScenePalette(sceneId, config.palette, albumPalette);
 
@@ -124,10 +133,12 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
       const targetHigh = p.reducedMotion ? 0 : (a.high || 0) * sens;
       const targetBeat = p.reducedMotion ? 0 : (a.beatStrength || 0) * sens;
 
-      smoothBass += (targetBass - smoothBass) * 0.28;
-      smoothMid += (targetMid - smoothMid) * 0.24;
-      smoothHigh += (targetHigh - smoothHigh) * 0.26;
-      smoothBeat += (targetBeat - smoothBeat) * 0.35;
+      // Elapsed-time smoothing so visual feel is identical at 30, 60, and 120 FPS
+      const att = 1 - Math.exp(-dt / 0.08);
+      smoothBass += (targetBass - smoothBass) * att;
+      smoothMid += (targetMid - smoothMid) * att;
+      smoothHigh += (targetHigh - smoothHigh) * att;
+      smoothBeat += (targetBeat - smoothBeat) * (1 - Math.exp(-dt / 0.055));
 
       const renderer = SCENE_RENDERERS[p.sceneId as WallpaperSceneId] ?? SCENE_RENDERERS['neon-ocean'];
       renderer(
@@ -157,18 +168,20 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        viewW = Math.max(1, entry.contentRect.width);
-        viewH = Math.max(1, entry.contentRect.height);
-      }
-      applySize();
-      if (propsRef.current.staticSnapshot) {
-        drawOne(0.016);
+        const nw = Math.max(1, entry.contentRect.width);
+        const nh = Math.max(1, entry.contentRect.height);
+        if (Math.abs(nw - viewW) > 0.5 || Math.abs(nh - viewH) > 0.5) {
+          viewW = nw;
+          viewH = nh;
+          applySize();
+          if (propsRef.current.staticSnapshot) {
+            drawOne(0.016);
+          }
+        }
       }
     });
     ro.observe(canvas);
     applySize();
-
-    // Render crisp static poster frame immediately
     drawOne(0.016);
 
     if (staticSnapshot) {
@@ -180,62 +193,33 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
     const loopId = perfId || `scene:${sceneId}:${Math.random().toString(36).slice(2, 6)}`;
     const unregister = perfMonitor.registerLoop(loopId);
 
-    // Frame pacing telemetry (sampled every 1s)
-    let winStart = performance.now();
-    let frameCount = 0;
-    let sumFrameMs = 0;
-    let maxFrameMs = 0;
-    let sumSqDiff = 0;
-    let prevFrameMs = 0;
-    let droppedFrames = 0;
-    let sumRenderMs = 0;
+    const effFps = propsRef.current.reducedMotion
+      ? 12
+      : Math.max(8, Math.min(120, propsRef.current.fpsLimit));
 
-    const tick = (now: number) => {
-      rafId = window.requestAnimationFrame(tick);
-      if (document.hidden) return;
-      const p = propsRef.current;
-      if (p.paused) return;
+    const sched = createFrameScheduler({
+      targetFps: effFps,
+      pauseWhenHidden: true,
+      statsIntervalMs: 1000,
+      onFrame: (_ts, dt) => {
+        const p = propsRef.current;
+        const speedBase = p.reducedMotion ? 0.25 : p.isPlaying ? 1.0 : 0.34;
+        simTime += dt * speedBase * p.config.animationSpeed;
+        drawOne(dt);
+      },
+      onStats: (st) => {
+        const p = propsRef.current;
+        // Smart adaptive quality: step down ONLY when actual rendering is genuinely slow
+        if (p.adaptiveQuality && !st.suspended && st.actualFps > 0) {
+          const budgetMs = 1000 / Math.max(1, st.requestedFps);
+          const renderOverloaded = st.avgRenderMs > budgetMs * 0.68;
+          const sustainedSlow = st.actualFps < st.requestedFps * 0.72 && st.avgRenderMs > budgetMs * 0.48;
+          const clearlyFast = st.avgRenderMs < budgetMs * 0.28 && st.p95FrameMs < budgetMs * 1.25;
 
-      const capFps = Math.max(8, p.reducedMotion ? 12 : Math.min(120, p.fpsLimit));
-      const targetInterval = 1000 / capFps;
-      const elapsed = now - lastTs;
-      if (elapsed < targetInterval - 1.2) return;
-
-      const dt = Math.min(0.08, elapsed / 1000);
-      lastTs = now;
-
-      const speedBase = p.reducedMotion ? 0.25 : p.isPlaying ? 1.0 : 0.34;
-      simTime += dt * speedBase * p.config.animationSpeed;
-
-      const r0 = performance.now();
-      drawOne(dt);
-      const rMs = performance.now() - r0;
-
-      // Update rolling perf telemetry
-      frameCount++;
-      sumFrameMs += elapsed;
-      if (elapsed > maxFrameMs) maxFrameMs = elapsed;
-      if (prevFrameMs > 0) {
-        const d = elapsed - prevFrameMs;
-        sumSqDiff += d * d;
-      }
-      prevFrameMs = elapsed;
-      sumRenderMs += rMs;
-      if (elapsed > targetInterval * 1.65) droppedFrames++;
-
-      if (now - winStart >= 1000) {
-        const sec = (now - winStart) / 1000;
-        const avgFm = sumFrameMs / frameCount;
-        const avgRm = sumRenderMs / frameCount;
-        const jitter = frameCount > 1 ? Math.sqrt(sumSqDiff / (frameCount - 1)) : 0;
-
-        // Adaptive quality: gently step down when render time > 70% of frame budget
-        if (p.adaptiveQuality) {
-          const budget = targetInterval * 0.7;
-          if (avgRm > budget && qualityScale > 0.65) {
+          if ((renderOverloaded || sustainedSlow) && qualityScale > 0.65) {
             qualityScale = qualityScale > 0.85 ? 0.85 : 0.65;
             applySize();
-          } else if (avgRm < budget * 0.35 && qualityScale < 1.0) {
+          } else if (clearlyFast && qualityScale < 1.0) {
             qualityScale = qualityScale < 0.85 ? 0.85 : 1.0;
             applySize();
           }
@@ -243,28 +227,35 @@ export const WallpaperCanvas: React.FC<WallpaperCanvasProps> = ({
 
         perfMonitor.recordScene({
           id: loopId,
-          fps: Math.round((frameCount / sec) * 10) / 10,
-          avgFrameMs: Math.round(avgFm * 10) / 10,
-          maxFrameMs: Math.round(maxFrameMs * 10) / 10,
-          jitterMs: Math.round(jitter * 10) / 10,
-          droppedFrames,
-          renderMs: Math.round(avgRm * 100) / 100,
+          requestedFps: st.requestedFps,
+          fps: st.actualFps,
+          rafCallbacksPerSec: st.rafCallbacksPerSec,
+          renderFrequency: st.renderFrequency,
+          avgFrameMs: st.avgFrameMs,
+          p50FrameMs: st.p50FrameMs,
+          p95FrameMs: st.p95FrameMs,
+          p99FrameMs: st.p99FrameMs,
+          maxFrameMs: st.maxFrameMs,
+          jitterMs: st.jitterMs,
+          droppedFrames: st.droppedFrames,
+          renderMs: st.avgRenderMs,
           qualityScale,
-          updatedAt: now,
+          timerToRafLatencyMs: st.timerToRafLatencyMs,
+          suspended: st.suspended,
+          updatedAt: performance.now(),
         });
+      },
+    });
 
-        winStart = now;
-        frameCount = 0;
-        sumFrameMs = 0;
-        maxFrameMs = 0;
-        sumSqDiff = 0;
-        sumRenderMs = 0;
-      }
-    };
+    schedulerRef.current = sched;
+    sched.start();
+    if (propsRef.current.paused) {
+      sched.pause();
+    }
 
-    rafId = window.requestAnimationFrame(tick);
     return () => {
-      window.cancelAnimationFrame(rafId);
+      schedulerRef.current = null;
+      sched.dispose();
       ro.disconnect();
       unregister();
     };

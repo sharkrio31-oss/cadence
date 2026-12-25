@@ -11,9 +11,10 @@ export const DiagnosticsPage: React.FC = () => {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const [diag, setDiag] = useState<ProcessDiagnostics | null>(null);
   const [scenes, setScenes] = useState<ScenePerfSample[]>([]);
-  const [loops, setLoops] = useState(0);
+  const [loops, setLoops] = useState({ active: 0, suspended: 0 });
 
   const poll = async () => {
+    if (document.hidden) return;
     try {
       const d = await ipc.getProcessDiagnostics();
       setDiag(d);
@@ -22,7 +23,7 @@ export const DiagnosticsPage: React.FC = () => {
     }
     const summary = perfMonitor.getSummary();
     setScenes(summary.scenes);
-    setLoops(summary.activeLoops);
+    setLoops({ active: summary.activeLoops, suspended: summary.suspendedLoops });
   };
 
   useEffect(() => {
@@ -37,7 +38,7 @@ export const DiagnosticsPage: React.FC = () => {
         <div>
           <h1 className="page-title">Performance Diagnostics</h1>
           <p className="page-subtitle">
-            Real-time process memory, audio pipeline latency, active animation loops, and frame pacing telemetry.
+            Separates scheduler RAF wakeups from actual rendered frames — verify no 240Hz skip-loop waste.
           </p>
         </div>
         <button type="button" className="btn btn-sm" onClick={poll}>
@@ -64,7 +65,7 @@ export const DiagnosticsPage: React.FC = () => {
             <Layers size={14} color="var(--accent-3)" /> Active Windows / Loops
           </div>
           <div style={{ fontSize: 28, fontWeight: 700, marginTop: 6, fontVariantNumeric: 'tabular-nums' }}>
-            {diag?.activeWindows ?? 0} <span style={{ fontSize: 16, color: 'var(--text-muted)' }}>/ {loops} RAF</span>
+            {diag?.activeWindows ?? 0} <span style={{ fontSize: 15, color: 'var(--text-muted)' }}>/ {loops.active} live · {loops.suspended} paused</span>
           </div>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {diag?.windowLabels.join(', ') || 'main'}
@@ -91,7 +92,7 @@ export const DiagnosticsPage: React.FC = () => {
         </div>
         <SettingRow
           label="Wallpaper Frame Rate Cap"
-          description="Never renders 240 wallpaper frames/sec automatically — keep at 30 or 60 FPS for cool, smooth operation"
+          description="Timer-gated scheduler wakes only near frame deadlines (never polls at 240Hz when capped)"
         >
           <select
             value={settings.wallpaper.fpsLimit}
@@ -102,16 +103,14 @@ export const DiagnosticsPage: React.FC = () => {
               )
             }
           >
-            <option value={15}>15 FPS (Eco)</option>
-            <option value={24}>24 FPS (Cinema)</option>
-            <option value={30}>30 FPS (Low-Power)</option>
-            <option value={60}>60 FPS (Balanced)</option>
-            <option value={120}>120 FPS (Refresh-Aware Cap)</option>
+            <option value={30}>30 FPS (Eco)</option>
+            <option value={60}>60 FPS (Balanced — Recommended)</option>
+            <option value={120}>120 FPS (High)</option>
           </select>
         </SettingRow>
         <SettingRow
           label="Adaptive Resolution Quality"
-          description="Automatically steps canvas internal resolution down (1.0× → 0.85× → 0.65×) if render time exceeds frame budget"
+          description="Steps internal resolution down only when renderMs / actual FPS indicate genuine rendering overload"
         >
           <Toggle
             checked={settings.wallpaper.adaptiveQuality}
@@ -120,10 +119,7 @@ export const DiagnosticsPage: React.FC = () => {
             }
           />
         </SettingRow>
-        <SettingRow
-          label="Reduced Motion Mode"
-          description="Lowers wallpaper speed & FPS cap to 12 FPS"
-        >
+        <SettingRow label="Reduced Motion Mode" description="Limits animation to calm 12 FPS with minimal glow transitions">
           <Toggle
             checked={settings.general.reducedMotion}
             onChange={(v) => updateSettings((p) => ({ ...p, general: { ...p.general, reducedMotion: v } }), false)}
@@ -132,33 +128,43 @@ export const DiagnosticsPage: React.FC = () => {
       </div>
 
       <div className="card">
-        <div className="card-title">Active Scene Telemetry</div>
+        <div className="card-title">Scheduler &amp; Frame-Pacing Telemetry (This Window)</div>
         {scenes.length === 0 ? (
           <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '14px 0' }}>
-            No animated wallpaper scenes are currently running in this window. Hover a theme/wallpaper preview or view Overview to sample frame pacing.
+            No animated loops currently active in this window. Visit Overview or hover a gallery preview to sample frame pacing.
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
               <thead>
                 <tr style={{ textAlign: 'left', color: 'var(--text-muted)', borderBottom: '1px solid var(--border-subtle)' }}>
-                  <th style={{ padding: '8px 6px' }}>Scene ID</th>
-                  <th style={{ padding: '8px 6px' }}>FPS</th>
-                  <th style={{ padding: '8px 6px' }}>Avg Frame</th>
-                  <th style={{ padding: '8px 6px' }}>Render</th>
+                  <th style={{ padding: '8px 6px' }}>Consumer</th>
+                  <th style={{ padding: '8px 6px' }}>Req / Actual FPS</th>
+                  <th style={{ padding: '8px 6px' }}>RAF /s</th>
+                  <th style={{ padding: '8px 6px' }}>Avg</th>
+                  <th style={{ padding: '8px 6px' }}>P50 / P95 / P99</th>
+                  <th style={{ padding: '8px 6px' }}>Max</th>
                   <th style={{ padding: '8px 6px' }}>Jitter</th>
-                  <th style={{ padding: '8px 6px' }}>Dropped</th>
+                  <th style={{ padding: '8px 6px' }}>Render</th>
+                  <th style={{ padding: '8px 6px' }}>Lat</th>
+                  <th style={{ padding: '8px 6px' }}>Drop</th>
                   <th style={{ padding: '8px 6px' }}>Scale</th>
                 </tr>
               </thead>
               <tbody>
                 {scenes.map((s) => (
                   <tr key={s.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)', fontVariantNumeric: 'tabular-nums' }}>
-                    <td style={{ padding: '8px 6px', fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>{s.id}</td>
-                    <td style={{ padding: '8px 6px', fontWeight: 700 }}>{s.fps}</td>
-                    <td style={{ padding: '8px 6px' }}>{s.avgFrameMs} ms</td>
-                    <td style={{ padding: '8px 6px' }}>{s.renderMs} ms</td>
-                    <td style={{ padding: '8px 6px' }}>{s.jitterMs} ms</td>
+                    <td style={{ padding: '8px 6px', fontFamily: 'var(--font-mono)', fontSize: 11 }}>{s.id}</td>
+                    <td style={{ padding: '8px 6px', fontWeight: 700 }}>{s.requestedFps} / {s.fps}</td>
+                    <td style={{ padding: '8px 6px', color: s.rafCallbacksPerSec <= s.requestedFps * 1.25 ? 'var(--success)' : 'var(--warning)' }}>
+                      {s.rafCallbacksPerSec}
+                    </td>
+                    <td style={{ padding: '8px 6px' }}>{s.avgFrameMs}ms</td>
+                    <td style={{ padding: '8px 6px' }}>{s.p50FrameMs} / {s.p95FrameMs} / {s.p99FrameMs}ms</td>
+                    <td style={{ padding: '8px 6px' }}>{s.maxFrameMs}ms</td>
+                    <td style={{ padding: '8px 6px' }}>{s.jitterMs}ms</td>
+                    <td style={{ padding: '8px 6px' }}>{s.renderMs}ms</td>
+                    <td style={{ padding: '8px 6px' }}>{s.timerToRafLatencyMs}ms</td>
                     <td style={{ padding: '8px 6px' }}>{s.droppedFrames}</td>
                     <td style={{ padding: '8px 6px' }}>{Math.round(s.qualityScale * 100)}%</td>
                   </tr>

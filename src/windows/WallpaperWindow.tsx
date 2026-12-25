@@ -23,6 +23,7 @@ export const WallpaperWindow: React.FC = () => {
       return;
     }
     const id = window.setInterval(async () => {
+      if (document.hidden) return;
       try {
         const fs = await ipc.isFullscreenActive();
         setFsPaused(fs);

@@ -14,6 +14,7 @@ export const BeatGlowWindow: React.FC = () => {
     <BeatGlowOverlay
       settings={settings.beatGlow}
       albumPalette={playback.track?.palette}
+      reducedMotion={settings.general.reducedMotion}
     />
   );
 };

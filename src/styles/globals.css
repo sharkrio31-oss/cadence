@@ -288,13 +288,12 @@ input[type='range'].cadence-slider::-webkit-slider-thumb:hover {
   margin-top: 4px;
 }
 
-/* Cards & Controls */
+/* Cards & Controls — opaque surface avoids redundant compositor blur passes */
 .card {
-  background: var(--bg-elevated);
+  background: rgba(15, 19, 30, 0.94);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   padding: 18px;
-  backdrop-filter: blur(18px);
 }
 
 .card-title {
