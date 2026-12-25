@@ -1,0 +1,103 @@
+import React, { useEffect, useState } from 'react';
+import { convertFileSrc } from '@tauri-apps/api/core';
+import { useAppStore } from '@/stores/appStore';
+import { ipc, isTauri } from '@/services/ipc';
+import { usePlaybackClock } from '@/hooks/usePlaybackClock';
+import { DEFAULT_SCENE_CONFIG } from '@/types';
+import { WallpaperCanvas } from '@/features/wallpaper/WallpaperCanvas';
+import { LyricRenderer } from '@/features/lyrics/LyricRenderer';
+
+export const WallpaperWindow: React.FC = () => {
+  const settings = useAppStore((s) => s.settings);
+  const playback = useAppStore((s) => s.playback);
+  const lyrics = useAppStore((s) => s.lyrics);
+  const audio = useAppStore((s) => s.audio);
+  const customWallpapers = useAppStore((s) => s.customWallpapers);
+  const [fsPaused, setFsPaused] = useState(false);
+
+  const posMs = usePlaybackClock(playback.track, 90);
+
+  // Check fullscreen games/apps at a calm 2.5s interval to save GPU/CPU
+  useEffect(() => {
+    if (!settings.wallpaper.pauseOnFullscreen) {
+      setFsPaused(false);
+      return;
+    }
+    const id = window.setInterval(async () => {
+      try {
+        const fs = await ipc.isFullscreenActive();
+        setFsPaused(fs);
+      } catch {}
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [settings.wallpaper.pauseOnFullscreen]);
+
+  const activeId = settings.wallpaper.activeId;
+  const customItem = customWallpapers.find((c) => c.id === activeId);
+  const sceneCfg = settings.wallpaper.perScene[activeId] ?? DEFAULT_SCENE_CONFIG;
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: '#05070d', overflow: 'hidden' }}>
+      {customItem ? (
+        customItem.kind === 'video' ? (
+          <video
+            src={isTauri() ? convertFileSrc(customItem.filePath) : customItem.filePath}
+            autoPlay
+            loop
+            muted
+            playsInline
+            style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: sceneCfg.opacity }}
+          />
+        ) : (
+          <img
+            src={isTauri() ? convertFileSrc(customItem.filePath) : customItem.filePath}
+            alt={customItem.name}
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              opacity: sceneCfg.opacity,
+              filter: `brightness(${sceneCfg.brightness})`,
+            }}
+          />
+        )
+      ) : (
+        <WallpaperCanvas
+          sceneId={activeId}
+          config={sceneCfg}
+          audio={audio}
+          albumPalette={playback.track?.palette}
+          isPlaying={playback.track?.status === 'playing'}
+          fpsLimit={settings.wallpaper.fpsLimit}
+          paused={fsPaused}
+          reducedMotion={settings.general.reducedMotion}
+        />
+      )}
+
+      {/* Optional synced lyrics layered inside the live wallpaper */}
+      {settings.lyrics.showOnWallpaper && !fsPaused && playback.track && (
+        <div
+          style={{
+            position: 'absolute',
+            left: `${settings.lyrics.positionX}%`,
+            top: `${settings.lyrics.positionY}%`,
+            transform: 'translate(-50%, -50%)',
+            width: '74vw',
+            maxWidth: 980,
+            height: 240,
+            pointerEvents: 'none',
+          }}
+        >
+          <LyricRenderer
+            lyrics={lyrics}
+            track={playback.track}
+            audio={audio}
+            positionMs={posMs}
+            settings={{ ...settings.lyrics, backgroundMode: 'transparent' }}
+            reducedMotion={settings.general.reducedMotion}
+          />
+        </div>
+      )}
+    </div>
+  );
+};

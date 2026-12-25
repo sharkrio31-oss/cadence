@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Local databases & runtime data
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+
+# Environment & secrets
+.env
+.env.*
+*.local
+
+# Logs & temporary files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# IDE / editor
+.vscode/
+.idea/
